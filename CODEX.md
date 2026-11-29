@@ -42,6 +42,7 @@ qa-agent-system/
 │   ├── export_testcases.py            # Xuất dữ liệu testcase thành file Excel 3-sheet có format Pastel Pill
 │   ├── read_approved_testcases.py     # Đọc ngược file Excel sau khi người dùng duyệt và chỉnh sửa
 │   ├── traceability_validator.py      # Kiểm toán ma trận truy vết hai chiều (Forward & Backward)
+│   ├── path_coverage_validator.py     # Kiểm toán bao phủ đường dẫn độc lập Grey-Box (Mermaid V(G) + Zero Duplicates + Superset)
 │   └── validate_system.py             # Script kiểm toán kiến trúc 9 bước (0 false PASS)
 ├── references/                        # Biểu mẫu, schema và tài liệu tham chiếu chuẩn
 │   ├── workflow-state-schema.json     # JSON Schema chuẩn hóa cho .qa-state.json
@@ -122,7 +123,9 @@ flowchart TD
 - Nếu chạm trần hoặc parser lỗi, trạng thái ghi nhận là `DISCOVERY_INCOMPLETE` kèm cảnh báo minh bạch; **tuyệt đối không được báo hoàn tất dối**.
 
 ### 2. Kiến trúc Lai cho Kiểm chứng Giao diện (Playwright Hybrid):
-- **Động cơ chính (Primary Engine) — Playwright CLI:** Dành cho các dự án có mã nguồn, Page Objects, hoặc fixtures. Agent viết script tái hiện ngắn trong `tests/repro/` và chạy lệnh terminal `npx playwright test`. Tốc độ cực nhanh (~1.5s), tiết kiệm ~90% token, sinh file `.spec.ts` sẵn sàng bàn giao cho Dev và CI.
+- **Động cơ chính (Primary Engine) — Playwright CLI:**
+  - *Khám phá & Tự động sinh mã:* Dùng `npx playwright cli` (`open`, `snapshot`, `click`, `fill`, `recording-start` / `recording-stop`) để tương tác sống trên DOM và hứng mã TypeScript chuẩn xác không cần đoán selector.
+  - *Nghiệm thu thực thi:* Chạy kiểm chứng file spec trong `tests/repro/` hoặc `tests/guards/` qua `npx playwright test`. Tốc độ cực nhanh (~1.5s), tiết kiệm ~90% token, sinh file `.spec.ts` sẵn sàng bàn giao cho Dev và CI.
 - **Động cơ dự phòng (Fallback Engine) — Playwright MCP:** Chỉ kích hoạt khi kiểm thử hộp đen (black-box), web ngoài không có mã nguồn, hoặc khi selector trên DOM bị dynamic/obfuscate cần mò mẫm qua cây Accessibility Tree (`browser_snapshot`, `browser_click`).
 
 ---
@@ -142,29 +145,7 @@ Khi Codex thực thi mã nguồn hoặc kịch bản kiểm thử, **BẮT BUỘ
    - **TUYỆT ĐỐI CẤM BÁO THÀNH BUG.**
    - Di chuyển script vào `tests/guards/<module>-guard-<id>.spec.ts`, đổi ID thành `GUARD-xxx`, ghi nhận vào `.qa-state.json` và giữ làm regression protection vĩnh viễn.
 4. **Hệ thống AI Coding Quality Gate & Lint Feedback Loop (`scripts/quality_gate.py` & `scripts/lint_test_code.py`):**
-   Mọi mã nguồn tạo mới hoặc chỉnh sửa bắt buộc phải vượt qua Quality Gate trước khi bàn giao:
-   - **Nhóm A — Playwright:**
-     * `PW-001` (BLOCK): Cấm fixed wait (`waitForTimeout`, `sleep`). Dùng web-first assertions (`await expect(...).toBeVisible()`).
-     * `PW-002` (BLOCK): Cấm floating promises (thiếu `await` trước async matcher hoặc Playwright page actions: `click`, `goto`, `fill`).
-     * `PW-003` (BLOCK): Bắt buộc mã test có ID truy vết trong tiêu đề (`TC-xxx`, `GAP-xxx`, `GUARD-xxx`).
-     * `PW-004` (BLOCK): Cấm focused tests (`test.only()`, `it.only()`) và cấm `test.skip()` không rõ lý do/ticket.
-     * `PW-005` (WARNING): Cảnh báo locator dễ vỡ (XPath tuyệt đối `//html/...`, deep DOM chains, `.nth()` không rõ ngữ cảnh).
-   - **Nhóm B — Security:**
-     * `SEC-001` (BLOCK): Cấm hardcode mật khẩu, token, api_key. Bắt buộc đọc từ biến môi trường (`process.env.TEST_PASSWORD`).
-     * `SEC-002` (BLOCK): Cấm in/log token và thông tin nhạy cảm chưa mask ra console/logger.
-   - **Nhóm C — Python:**
-     * `PY-001` (BLOCK): Cấm bare `except:` và nuốt lỗi (`except Exception: pass`) qua phân tích AST.
-     * `PY-002` (BLOCK): Cấm tham số mặc định mutable (`def fn(items=[])`) qua phân tích AST.
-     * `PY-003` (BLOCK): Cấm thực thi động không an toàn (`eval()`, `exec()`) qua phân tích AST.
-   - **Nhóm D — Architecture:**
-     * `ARCH-001` (BLOCK): Cấm vi phạm ranh giới kiến trúc (script trong `scripts/` không được import từ `tests/`).
-     * `ARCH-002` (WARNING): Cảnh báo tự viết lại tiện ích đã có sẵn (`expect.poll`, `WorkflowStateManager`).
-   - **Nhóm E — QA Workflow Contracts:**
-     * `QA-001` (BLOCK): Cấm báo kết quả thực thi PASS khi không có bằng chứng thực thi thành công hợp lệ.
-     * `QA-002` (BLOCK): Cấm xác nhận bug nếu thiếu kịch bản tái hiện `tests/repro/` và bằng chứng.
-     * `QA-003` (BLOCK): Cấm lưu GUARD nếu chưa có bằng chứng kiểm chứng phòng thủ thành công.
-     * `QA-004` (BLOCK): Cấm vượt Human Gate (Step 5) trước khi triển khai full automation; bắt buộc có `approval_token`.
-     * `QA-005` (BLOCK): Cấm thực thi mutation không cấp phép trên môi trường production (Production Safety Gate).
+   - Mọi mã nguồn tạo mới/chỉnh sửa bắt buộc đạt `0 BLOCK` qua `python scripts/quality_gate.py <files>` (17 luật thuộc 5 nhóm: `PW-001..005`, `SEC-001..002`, `PY-001..003`, `ARCH-001..002`, `QA-001..005` — xem đặc tả đầy đủ tại `references/quality-gate-rules.md`).
 
 5. **Quy trình AI Auto-Fix Feedback Loop:**
    - Vòng lặp: `Tạo code -> Chạy Quality Gate -> Đọc lỗi -> Sửa đúng nguyên nhân -> Chạy lại Quality Gate -> Chạy test`.

@@ -47,7 +47,7 @@ description: >-
   - **Level 1 (Symbol / Name Only):** Function, class, or object name with file path and line numbers. (~10-20 tokens).
   - **Level 2 (Signature & Types):** Parameters, return types, TypeScript interface, or object shape. (~50-100 tokens). *Sufficient for 80% of requirement validation and test case design.*
   - **Level 3 (Dependencies & Callers):** Upstream callers and downstream callees from CodeGraph edges. (~100-250 tokens).
-  - **Level 4 (Implementation Snippet):** Targeted block extract (start_line to end_line) of the specific function or method. (~200-500 tokens). Fetched ONLY when inspecting complex branching, edge-case math, or regex.
+  - **Level 4 (Implementation Snippet):** Targeted block extract (start_line to end_line) of the specific function or method, strictly bounded by `MAX_SNIPPET_LINES = 60` to prevent token bloat. Functions > 60 lines return a continuation hint metadata (`{ truncated: true, original_line_count, returned_line_count, continuation_hint: { file, next_start_line } }`) and can be paged on-demand via line range. Snippet truncation does NOT mark graph discovery incomplete. (~200-500 tokens). Fetched ONLY when inspecting complex branching, edge-case math, or regex.
   - **Level 5 (Full Source File):** Complete file loaded ONLY as an explicit exception when cross-cutting file context cannot be resolved at Level 4.
 * **Intelligent Method Discovery & Multi-Declaration Pattern Engine:**
   - Leverage `python scripts/codegraph_discovery.py <action_name> --repo <repo_path>` to query candidates.

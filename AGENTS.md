@@ -37,10 +37,10 @@ Follow the 7-step lifecycle governed by `skills/workflow-orchestrator/`:
 [Step 2: requirement-gap-analysis]     --> Numbered gaps exposing UX Inadequacies & Technical Blindspots
         │
         ▼
-[Step 3: runtime-investigation]        --> Playwright Hybrid (CLI primary + MCP fallback) & API repro
+[Step 3: runtime-investigation]        --> Playwright Hybrid, API investigation & standalone repro scripts (gap-reproduction)
         │
         ▼
-[Step 4: testcase-design]              --> Dynamic risk-based test cases (Tier S: 5–8, M: 10–18, L: 18–30+)
+[Step 4: testcase-design]              --> Coverage-First Risk-Tiered ISTQB (Tier S/M/L, zero fixed quotas) & Grey-Box Path Coverage
         │
         ▼
 [Step 5: testcase-review-export]       --> Audits & exports <module>-testcases.xlsx
@@ -54,7 +54,7 @@ Follow the 7-step lifecycle governed by `skills/workflow-orchestrator/`:
 ═══════════════════════════════════════════════════════════════════════════
         │
         ▼ (Only when user explicitly requests automation)
-[Step 6: automation-implementation]    --> Phase 6.1 (readiness filter) & Phase 6.2 (POM, clean specs, zero sleeps)
+[Step 6: automation-implementation]    --> Phase 6.1 (readiness filter via automation-readiness) & Phase 6.2 (POM via automation-implementation)
         │
         ▼
 [Step 7: execution-and-learning]       --> Runs Playwright CLI, auto-repairs, & continuous learning (propose/approve)
@@ -70,8 +70,10 @@ Follow the 7-step lifecycle governed by `skills/workflow-orchestrator/`:
 | **Code Architecture & Graph** | CodeGraph JIT AST (`codegraph` CLI / MCP) | [`codegraph-context-discovery`](skills/codegraph-context-discovery/SKILL.md) |
 | **Gap & User Friction Audit** | Spec vs. Code vs. Benchmark cross-referencing | [`requirement-gap-analysis`](skills/requirement-gap-analysis/SKILL.md) |
 | **UI & API Investigation** | Playwright Hybrid (CLI Primary + MCP Fallback) | [`playwright-investigation`](skills/playwright-investigation/SKILL.md), [`api-investigation`](skills/api-investigation/SKILL.md) |
+| **Gap Verification & Reproduction** | Standalone Executable Reproduction Scripts (`tests/repro/`) | [`gap-reproduction`](skills/gap-reproduction/SKILL.md) |
 | **Test Case Design & Excel** | Risk-Based Coverage Matrix & openpyxl | [`testcase-design`](skills/testcase-design/SKILL.md), [`testcase-review-export`](skills/testcase-review-export/SKILL.md) |
-| **Automation & Quality Gate** | Playwright CLI + `scripts/quality_gate.py` | [`automation-implementation`](skills/automation-implementation/SKILL.md) |
+| **Automation Readiness Gate** | Excel Test Case Ingestion & Readiness Filter | [`automation-readiness`](skills/automation-readiness/SKILL.md) |
+| **Automation Implementation** | Playwright CLI POM + `scripts/quality_gate.py` | [`automation-implementation`](skills/automation-implementation/SKILL.md) |
 | **Debugging & Learning** | CLI auto-repairs & `scripts/learn_manager.py` | [`test-execution-debugging`](skills/test-execution-debugging/SKILL.md), [`continuous-learning`](skills/continuous-learning/SKILL.md) |
 | **State & Lifecycle FSM** | `scripts/state_manager.py` | [`workflow-orchestrator`](skills/workflow-orchestrator/SKILL.md) |
 
@@ -92,6 +94,16 @@ Follow the 7-step lifecycle governed by `skills/workflow-orchestrator/`:
 
 Before starting work in any session:
 1. Check for `.qa-state.json` (or `.qa-state-<module>.json`) in the workspace root.
-2. Run `python scripts/state_manager.py validate` to ensure file integrity.
-3. If valid, read `current_state` and resume directly from the pending step.
-4. For detailed phase instructions, load the designated `skills/<skill-name>/SKILL.md`.
+2. Run `python scripts/state_manager.py validate` to verify file integrity and inspect the 7-line Atomic Resumption Card:
+   ```text
+   VALID: yes
+   MODULE: checkout
+   MODE: standard
+   STATE: RUNTIME_INVESTIGATION
+   NEXT_SKILL: playwright-investigation
+   NEXT_ACTION: verify pending runtime gaps
+   BLOCKER: none
+   ```
+3. If `VALID: yes`, resume directly using the designated `NEXT_SKILL` and `NEXT_ACTION`.
+4. If `VALID: no` (non-zero exit code), resolve the specified `BLOCKER` before proceeding.
+5. For detailed phase instructions, load the designated `skills/<skill-name>/SKILL.md`.

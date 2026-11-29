@@ -89,7 +89,8 @@ def verify_and_fix_report_images(
                         # Inline link inside table cell to prevent breaking markdown table layout
                         table_link = f"<br>*([Mở ảnh gốc: {test_rel}]({file_uri}))*"
                         img_tag = f"![{caption}]({raw_path})"
-                        if img_tag in line_modified_text and "file:///" not in line_modified_text:
+                        link_marker = f"[Mở ảnh gốc: {test_rel}]"
+                        if img_tag in line_modified_text and link_marker not in line_modified_text:
                             line_modified_text = line_modified_text.replace(img_tag, f"{img_tag}{table_link}")
                             modified = True
                     else:

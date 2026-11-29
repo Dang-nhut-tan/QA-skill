@@ -1,29 +1,61 @@
 ---
 name: automation-implementation
 description: >-
-  Inspects the existing project testing framework, reuses established Page Objects and fixtures,
-  and writes clean, robust automation test scripts strictly mapped to approved Excel Test Case IDs.
-  Non-destructive, zero arbitrary sleeps, collision-resistant data, real DB mutations, multi-viewport, safe promises.
+  Inspects the approved Excel workbook, enforces Human Approval Gate 2, filters for 'Automation Ready = Yes',
+  reuses established Page Objects and fixtures via CodeGraph, and writes clean, robust automation test scripts
+  strictly mapped to approved Excel Test Case IDs (non-destructive, zero sleeps, collision-resistant, web-first).
 ---
 
-# Skill: Automation Implementation (Phases 6.2 & 6.3)
+# Skill: Automation Implementation & Readiness Filter (Step 6)
 
 ## 1. Description & Trigger Conditions
-* **Purpose:** Inspect the host project's existing testing infrastructure (runner, Page Object Models, fixtures, configs) and write production-grade automation scripts for approved test cases without introducing unwanted boilerplate or incompatible frameworks.
+* **Purpose:** Unified Step 6 automation engine:
+  1. **Phase 6.1 (Automation Readiness Filter):** Ingests the user-approved Excel workbook (`.xlsx`), enforces Human Approval Gate 2 (verifying the SHA-256 artifact hash on disk), and filters strictly for test cases marked `Automation Ready = Yes` with zero tampering of approved expected results.
+  2. **Phase 6.2 (Framework Inspection & Method Reuse):** Inspects the host project's testing infrastructure (Playwright/Jest/PyTest, Page Object Models, fixtures) via CodeGraph and strictly reuses existing methods.
+  3. **Phase 6.3 (POM Test Authoring & Quality Gate):** Generates clean, robust automation test scripts strictly mapped to approved Excel Test Case IDs, adhering to 6 critical constraints (anti-over-mocking, collision-resistant data, multi-viewport, process locks, zero floating promises, production safety gate) and verified by `scripts/quality_gate.py`.
 * **Triggers:**
-  * Completed `automation-readiness`.
-  * State is `AUTOMATION_IMPLEMENTATION`.
+  * User approves test cases at Step 5 (`WAITING_FOR_APPROVED_TESTCASES`) and provides approval.
+  * Direct request to implement test automation for approved test cases.
 
 ## 2. Inputs
 * **Required:**
-  * List of approved automation-ready test cases from Phase 6.1.
+  * Path to user-approved Excel workbook (e.g. `<module-name>-testcases.xlsx`).
+  * `.qa-state.json` with valid Human Gate 2 approval metadata and SHA-256 hash.
   * Project source code and existing `tests/` directory.
-  * `.qa-state.json`.
 
 ## 3. Prerequisites
+* Valid `.xlsx` workbook available locally.
 * Project repository contains or supports a test framework (e.g., Playwright, Cypress, PyTest, Jest).
 
 ## 4. Step-by-step Execution Instructions
+
+### Phase 6.1 — Automation Readiness Filter & Human Gate 2 Verification:
+1. **Mandatory Human Gate 2 Check & SHA-256 Binding:**
+   - Verify approval in `.qa-state.json` contains:
+     ```json
+     {
+       "approval": {
+         "approved": true,
+         "approved_at": "<ISO-8601>",
+         "approved_by": "human",
+         "artifact_hash": "<SHA-256 workbook>"
+       }
+     }
+     ```
+   - Transition to implementation:
+     `python scripts/state_manager.py transition AUTOMATION_IMPLEMENTATION --approval-token <user_token>`
+   - State manager strictly validates the real SHA-256 hash of the workbook on disk against `artifact_hash`. Any mismatch immediately blocks transition.
+2. **Workbook Inspection & Column Validation:**
+   - Execute: python scripts/read_approved_testcases.py <approved_workbook.xlsx> --ready-only -o approved-ready.json
+   - Verify sheet `Test Cases` contains all required columns: `Test Case ID`, `Module`, `Test Case Name`, `Preconditions`, `Test Data`, `Test Steps`, `Expected Result`, `Severity`, `Automation Ready`.
+3. **Filter Automation-Ready Test Cases:**
+   - Extract ONLY rows where `Automation Ready` column equals `Yes` (case-insensitive / bilingual `Có`, `Yes`, `True`, `1`).
+   - Strictly do NOT convert `No` or empty values to `Yes`.
+   - Strictly do NOT alter or overwrite user-approved `Expected Result` text.
+4. **Report Intake Breakdown:**
+   - Total test cases in workbook.
+   - Count of `Automation Ready = Yes` selected for implementation.
+   - Count of skipped cases with listed blockers.
 
 ### Phase 6.2 — Inspect Existing Framework & Reusable Components:
 1. **Analyze Framework Conventions:**
@@ -108,26 +140,7 @@ await expect(page.locator('.alert-success')).toBeVisible();
      ```powershell
      python scripts/quality_gate.py <modified_files>
      ```
-   * **Mandatory Lint Rules Matrix (17 Rules across 5 Groups):**
-     | Rule ID | Rule Name | Severity | Scope | Violation Trigger & Remediation |
-     | :--- | :--- | :---: | :--- | :--- |
-     | **PW-001** | `ZERO_SLEEP_VIOLATION` | **BLOCK** | Test specs (`.js`, `.ts`, `.py`) | Prohibits `waitForTimeout()`, `time.sleep()`. Use web-first assertions (`await expect(locator).toBeVisible()`). |
-     | **PW-002** | `FLOATING_PROMISE_VIOLATION` | **BLOCK** | Playwright specs (`.js`, `.ts`) | Prohibits un-awaited async web assertions and un-awaited Playwright page actions (`click`, `goto`, `fill`). Prefix with `await`. |
-     | **PW-003** | `TRACEABILITY_VIOLATION` | **BLOCK** | Test specs | Every test title must contain an approved traceable ID: `TC-xxx`, `GAP-xxx`, or `GUARD-xxx`. |
-     | **PW-004** | `FOCUSED_TEST_VIOLATION` | **BLOCK** | Playwright specs | Prohibits `test.only()`, `it.only()`, and ungrounded `test.skip()` without reason/ticket. Remove focus before handover. |
-     | **PW-005** | `LOCATOR_QUALITY_WARNING` | **WARNING** | Playwright specs | Advises against absolute XPath (`//html/...`), deep DOM chains, or ungrounded `.nth()`. Use user-facing semantic locators (`getByRole`, `getByText`, `data-testid`). |
-     | **SEC-001** | `HARDCODED_SECRET_VIOLATION` | **BLOCK** | All code (`.js`, `.ts`, `.py`) | Prohibits hardcoding passwords, API tokens, secret keys. Read from environment variables (`process.env.TEST_PASSWORD`). |
-     | **SEC-002** | `UNMASKED_CREDENTIAL_LOG_VIOLATION` | **BLOCK** | All code | Prohibits printing or logging unmasked credentials/tokens to console or logger. Mask with `***REDACTED***`. |
-     | **PY-001** | `SILENT_EXCEPTION_VIOLATION` | **BLOCK** | Python code (`.py`) | AST-level: Prohibits bare `except:` or swallowed exceptions (`except Exception: pass`). Catch specific errors and log or re-raise. |
-     | **PY-002** | `MUTABLE_DEFAULT_ARG_VIOLATION` | **BLOCK** | Python code (`.py`) | AST-level: Prohibits mutable default parameters (`items=[]`, `data={}`). Default to `None` and initialize inside function. |
-     | **PY-003** | `UNSAFE_EVAL_VIOLATION` | **BLOCK** | Python code (`.py`) | AST-level: Prohibits `eval()` and `exec()`. Use `ast.literal_eval()` or dictionary dispatch tables. |
-     | **ARCH-001** | `IMPORT_BOUNDARY_VIOLATION` | **BLOCK** | All code | Prohibits production scripts (`scripts/`) from importing test code or test fixtures (`tests/`). |
-     | **ARCH-002** | `FRAMEWORK_UTILITY_REUSE_WARNING` | **WARNING** | All code | Flags re-implementing manual sleep polling loops or file locking routines. Reuse `expect.poll` or `WorkflowStateManager`. |
-     | **QA-001** | `NO_FALSE_PASS_VIOLATION` | **BLOCK** | State files & reports | Prohibits reporting COMPLETED when test execution failed or execution artifacts are missing. |
-     | **QA-002** | `UNVERIFIED_BUG_VIOLATION` | **BLOCK** | State files & reports | Prohibits marking gaps CONFIRMED without reproducible script in `tests/repro/` and execution proof. |
-     | **QA-003** | `UNVERIFIED_GUARD_VIOLATION` | **BLOCK** | State files & reports | Prohibits saving GUARD without verified negative execution proof in `tests/guards/`. |
-     | **QA-004** | `APPROVAL_GATE_VIOLATION` | **BLOCK** | State files & runtime | Prohibits executing automation implementation without human approval token at Step 5. |
-     | **QA-005** | `PRODUCTION_SAFETY_VIOLATION` | **BLOCK** | State files & runtime | Prohibits executing automated mutations against production environments. |
+   * Enforces all **17 Rules across 5 Groups** (`PW-001..005`, `SEC-001..002`, `PY-001..003`, `ARCH-001..002`, `QA-001..005`). Full rulebook & examples: `references/quality-gate-rules.md`.
 
 3. **AI Auto-Fix Feedback Loop Protocol:**
    - **Vòng lặp:** `Tạo code -> Chạy Quality Gate -> Đọc lỗi -> Sửa đúng nguyên nhân -> Chạy lại Quality Gate -> Chạy test`.

@@ -65,7 +65,10 @@ def test_golden_pipeline_without_mocks(tmp_path):
     # Step 2: Gap analysis
     state.transition("GAP_ANALYSIS", note="Evaluated spec vs codebase, zero blocking gaps")
 
-    # Step 3: Testcase generation
+    # Step 3: Runtime verification (Zero-Bypass Gate)
+    state.transition("RUNTIME_INVESTIGATION", note="Verified runtime state, zero blocking gaps")
+
+    # Step 4: Testcase generation
     payload = {
         "module": "Golden Login",
         "requirements": ["SPEC-AUTH-001"],

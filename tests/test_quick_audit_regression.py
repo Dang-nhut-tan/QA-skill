@@ -216,9 +216,10 @@ def test_standard_mode_unaffected(tmp_path):
     assert state["execution_mode"] == "standard"
     assert state["current_state"] == "INITIALIZED"
     
-    # Standard flow: INITIALIZED -> CONTEXT_DISCOVERY -> GAP_ANALYSIS -> TESTCASE_GENERATION -> TESTCASE_REVIEW
+    # Standard flow: INITIALIZED -> CONTEXT_DISCOVERY -> GAP_ANALYSIS -> RUNTIME_INVESTIGATION -> TESTCASE_GENERATION -> TESTCASE_REVIEW
     mgr.transition("CONTEXT_DISCOVERY", "CodeGraph AST tree")
     mgr.transition("GAP_ANALYSIS", "Gap analysis with benchmark")
+    mgr.transition("RUNTIME_INVESTIGATION", "Runtime verification of gaps")
     mgr.transition("TESTCASE_GENERATION", "Design test cases")
     mgr.transition("TESTCASE_REVIEW", "Review traceability")
     mgr.transition("WAITING_FOR_APPROVED_TESTCASES", "Deliver Excel to user")

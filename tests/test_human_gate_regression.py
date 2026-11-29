@@ -45,6 +45,7 @@ def sample_workbook(mock_workspace):
 def _reach_waiting_for_approval(mgr, workbook_path):
     mgr.init_state("auth", {"cwd": str(mgr.workspace_root)})
     mgr.transition("GAP_ANALYSIS")
+    mgr.transition("RUNTIME_INVESTIGATION")
     mgr.transition("TESTCASE_GENERATION")
     mgr.transition("WAITING_FOR_APPROVED_TESTCASES", metadata={"artifacts": {"approved_excel": str(workbook_path)}})
 

@@ -2,9 +2,10 @@
 ## Module: [Module Name]
 
 > **Generated At:** [YYYY-MM-DD HH:MM:SS]  
-> **Status:** `WAITING_FOR_REQUIREMENT_CLARIFICATION`  
-> **Verification Tools:** CodeGraph AST (Source Code) & Playwright MCP (Live UI Verification)  
-> **Specification Reference:** [Document Name or 'Direct AST Source Code Audit']
+> **Status:** `RUNTIME_INVESTIGATION` *(or `WAITING_FOR_REQUIREMENT_CLARIFICATION` only if blocking spec ambiguity requires BA/PO sign-off)*  
+> **Verification Tools:** CodeGraph AST (Source Code) & Playwright Hybrid (`npx playwright cli` Primary + Playwright MCP Fallback)  
+> **Specification Reference:** [Document Name or 'Direct AST Source Code Audit']  
+> **Visual Bug Report:** [`<module>-bug-report.md`](./<module>-bug-report.md) *(Annotated step-by-step screenshots in `evidence/`)*
 
 ---
 
@@ -83,14 +84,15 @@
 * **Compliance & Security Liabilities:** [Risk of privilege escalation, unauthorized operations, or missing audit trails?]
 
 #### 4. Playwright Bug Reproduction Script & CLI Execution
+* **Visual Bug Proof:** Cross-linked to `BUG-xx` in [`<module>-bug-report.md`](./<module>-bug-report.md) *(with step-by-step annotated screenshots in `evidence/`)*
 * **Reproduction Script Path:** [`tests/repro/GAP-001.spec.ts`](file:///tests/repro/GAP-001.spec.ts)
-* **1-Click Terminal Reproduction Commands:**
-  ```bash
-  # Execute via registered npm shortcut:
-  npm run module:gap:1
+* **1-Click Terminal Reproduction Commands (Headed / Headless — NO `--debug`):**
+  ```powershell
+  # Execute directly via Playwright CLI (headed visual playback — Recommended):
+  npx playwright test tests/repro/GAP-001.spec.ts --project=chromium-desktop --headed
 
-  # Or execute directly via Playwright CLI (headed with interactive debug):
-  npx playwright test tests/repro/GAP-001.spec.ts --headed
+  # Or execute via registered npm shortcut:
+  npm run module:gap:1
   ```
 * **Executable Reproduction Code (`tests/repro/GAP-001.spec.ts`):**
   ```typescript
@@ -137,11 +139,10 @@
 
 ---
 
-## 5. USER INSTRUCTIONS AT HUMAN GATE 1
+## 5. USER INSTRUCTIONS AT OPTIONAL GATE 1 (ONLY IF BLOCKING SPEC AMBIGUITY)
 
-> [!IMPORTANT]
-> **WORKFLOW IS CURRENTLY HALTED HERE.**  
-> The agent will not generate subsequent test cases until you provide explicit instruction.
+> [!NOTE]
+> By default, Step 3 proceeds directly to Step 4 (`TESTCASE_GENERATION`). Pause here ONLY when a blocking specification contradiction cannot be resolved from code or runtime verification.
 
 * **To approve and continue:** Send message: **`proceed`** (or **`continue`**).
 * **To provide BA/PO answers:** Send message: **`Answer GAP-xxx: Option A`**.

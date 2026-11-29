@@ -22,26 +22,28 @@ description: >-
   * Gaps tagged with `[Category: Backend / Security / Data Integrity]`.
   * State transitions from `GAP_ANALYSIS` $\rightarrow$ `API_INVESTIGATION`.
 
-### 1.1. Capability-Aware Dispatch & Execution Mode (Multi-Agent vs Sequential Fallback)
-* The agent detects available host platform capabilities:
+### 1.1. Adaptive Workload Threshold & Capability-Aware Dispatch
+* **Workload Thresholds:**
+  - **0 Gaps:** Skip API investigation completely.
+  - **1–2 Independent API Gaps:** Primary agent executes sequentially. Full response bodies must be written to artifact/scratch (`scratch/api-response-<id>.json`). Chat output is strictly bounded to: HTTP status, redacted endpoint, latency (ms), and artifact path.
+  - **3+ Gaps:** Delegate to dedicated ephemeral subagent `api-investigator` (`agents/api-investigator.md`) if host supports multi-agent execution.
+  - **Early Subagent Delegation (1–2 Gaps):** Immediate subagent delegation is authorized regardless of gap count if any of the following complexity triggers are present:
+    1. Multi-role / RBAC boundary verification.
+    2. Concurrency, race condition, or idempotency testing.
+    3. Chained multi-endpoint dependencies.
+    4. Large payloads or responses that threaten context pollution.
+* **Host Platform Execution Branches:**
   - **Branch A: Dedicated Subagent Delegation (`api-investigator`):**
     When running in an environment supporting native subagent spawning (`invoke_subagent`):
-    * Dispatch investigation task to subagent `api-investigator` (`agents/api-investigator.md`):
-      ```json
-      {
-        "TypeName": "api-investigator",
-        "Role": "API Investigation Specialist",
-        "Prompt": "Verify identified backend/API gaps for module <ModuleName> directly at endpoint level. Author tests/repro/<module>-api-gap-<id>.spec.ts, run pre-delivery smoke check, and return verified defect proof or safe guard rollback recommendations."
-      }
-      ```
+    * Dispatch investigation task to subagent `api-investigator` (`agents/api-investigator.md`).
     * Subagent operates strictly within HTTP network calls and `tests/repro/` spec authoring.
     * Upon completion, parent collects verified reproduction specs and terminates subagent session via `manage_subagents(Action="kill")`.
   - **Branch B: Sequential Main Thread Execution (Single-Agent Fallback):**
     When running in a standard single-agent environment (Claude Code, Cursor, standalone Playwright CLI):
     * The primary agent executes the API dispatch sequentially using Playwright `request` fixture or Node.js `fetch`.
     * Directly authors `tests/repro/<module>-api-gap-<id>.spec.ts` with explicit assertions replicating the bug.
-    * Embeds 1-click execution commands into `<module>-gaps.md`.
-* **Universal Evidence Guarantee:** Both branches produce the identical verified artifact `tests/repro/<module>-api-gap-<id>.spec.ts` and update `.qa-state.json`. Never claim a subagent was dispatched without verified tool call execution.
+    * Strictly prohibited from claiming a subagent was spawned without tool-call evidence.
+* **Universal Evidence Guarantee:** Both branches produce the identical verified artifact `tests/repro/<module>-api-gap-<id>.spec.ts` and update `.qa-state.json`. Production Safety Gate, concurrency cap of 5, `[QA-TEST]` data prefix, mandatory teardown hooks, and pre-delivery CLI verification (`npx playwright test`) are strictly preserved.
 
 ---
 

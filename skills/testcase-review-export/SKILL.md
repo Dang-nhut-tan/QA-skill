@@ -21,25 +21,30 @@ description: >-
 * **References:**
   * `references/testcase-quality-checklist.md`
   * `scripts/traceability_validator.py`
+  * `scripts/path_coverage_validator.py`
   * `scripts/export_testcases.py`
 
 ## 3. Prerequisites
 * Python 3 with `openpyxl` available.
 
 ## 4. Step-by-step Execution Instructions
-1. **Internal Quality Review & Traceability Validation (Self-Audit):**
+1. **Internal Quality Review & Traceability Validation Gate (Self-Audit):**
    * Execute programmatic validation: `python scripts/traceability_validator.py <payload.json>`.
-   * Enforce the 3 core Traceability Gates before export:
-     1. **Requirement Coverage (Forward Check):** 100% of critical requirements in `module-context.md` have at least 1 covering test case (`orphan_requirements_count == 0`).
-     2. **Code/Spec Grounding (Backward Check):** 100% of test cases have a valid `Requirement Reference` pointing to an explicit spec code or source code symbol/endpoint (`orphan_testcases_count == 0`). Strictly eliminate hallucinated test cases.
-     3. **Deduplication Check:** Zero duplicate test cases in terms of test objectives or concrete actions (`duplicate_groups_count == 0`).
+   * Enforce the 3 core Traceability Gates defined in `references/traceability-guide.md`:
+     1. **Forward Coverage:** 100% of critical requirements covered (`orphan_requirements_count == 0`).
+     2. **Backward Grounding:** 100% of test cases grounded in spec/AST code (`orphan_testcases_count == 0`). Strictly eliminate hallucinated tests.
+     3. **Deduplication Check:** Zero duplicate test objectives or actions (`duplicate_groups_count == 0`).
+   * **Grey-Box Independent Path Coverage Gate:**
+     - When `module-context.md` contains a Mermaid flowchart, execute: `python scripts/path_coverage_validator.py module-context.md <payload.json>`.
+     - Enforces 100% feasible White-Box independent path coverage (`PATH-01..N`), **zero duplicates** across White-Box & Black-Box layers, **strict superset (`total_unique_testcases > white_box_baseline_count`)**, and explicit Black-Box ISTQB contribution.
+   * **MANDATORY EXPORT BLOCKER:** If `traceability_validator` or `path_coverage_validator` reports any failure (`is_valid == False`), HALT execution immediately and BLOCK Excel export. Route discrepancies back to Step 4 (`testcase-design`) for correction.
    * **Business-Friendly Accessibility Audit:**
-     - Audit the entire test suite against `references/business-terminology-guide.md`.
-     - Strictly eliminate raw technical jargon (replace internal DB/RPC/code flags with natural user-observable terms).
-     - Ensure 100% of Test Steps are articulated sequentially from the end-user screen perspective (`1. Open screen... 2. Enter into field... 3. Click button...`).
-     - Preserve dynamic Risk-Based Coverage depth (comprehensive boundary, negative, and permission cases based on business impact).
+     - Audit against `references/business-terminology-guide.md`.
+     - Eliminate raw developer/DB jargon in favor of natural user-observable terms.
+     - Verify 100% of Test Steps follow sequential user perspective (`1. Open screen... 2. Enter... 3. Click...`).
    * Check quality criteria according to `references/testcase-quality-checklist.md`.
 2. **Export to Standardized Excel Workbook:**
+   * **Token-Lean Schema Lookup:** Run `python scripts/export_testcases.py --schema` to inspect the exact JSON payload schema (`module`, `testcases`, `gaps`, `summary`) — do NOT read the full `export_testcases.py` source file.
    * Prepare JSON payload containing: `testcases`, `gaps`, and `summary`.
    * Run: `python scripts/export_testcases.py <payload.json> <module-name>-testcases.xlsx`.
    * Verify workbook contains 3 sheets:
