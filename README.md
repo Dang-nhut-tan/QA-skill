@@ -36,32 +36,68 @@
 
 ## 🔄 2. Quy Trình 8 Bước & 2 Chốt Chặn Kiểm Soát Người Dùng
 
+> Hệ thống vận hành theo nguyên tắc **“Hiểu đúng code $\rightarrow$ Chạy thử tận mắt $\rightarrow$ Chờ người duyệt $\rightarrow$ Mới viết tự động”** — đảm bảo AI không bao giờ đoán mò hay tự ý hành động.
+
+```mermaid
+flowchart TD
+    START(["🚀 Bắt đầu: Bạn giao tính năng cần kiểm thử"])
+    B0["1️⃣ Bước 0 · Tiếp nhận yêu cầu\nĐọc tài liệu & tham khảo sản phẩm chuẩn ngành"]
+    B1["1️⃣ Bước 1 · Vẽ bản đồ tính năng\nĐọc mã nguồn thật & dựng sơ đồ luồng hoạt động"]
+    B2["1️⃣ Bước 2 · Soi lỗi & điểm gây khó chịu\nTìm chỗ code lệch tài liệu & điểm người dùng dễ bực"]
+    C1{"🟡 CHỐT 1 (Tùy chọn)\nTài liệu có chỗ nào mâu thuẫn?"}
+    H1["💬 Hỏi BA / PO chốt nghiệp vụ"]
+    B3["2️⃣ Bước 3 · Chạy thử tận mắt (BẮT BUỘC)\nMở web & API xác minh lỗi thật, chụp ảnh khoanh đỏ"]
+    B4["3️⃣ Bước 4 · Thiết kế kịch bản kiểm thử\nPhủ đủ mọi nhánh luồng, giá trị biên & tình huống xấu"]
+    B5["3️⃣ Bước 5 · Kiểm tra chéo & Xuất Excel\nĐảm bảo không sót yêu cầu, không trùng lặp"]
+    C2{"🔴 CHỐT 2 (BẮT BUỘC DỪNG)\nBạn xem file Excel — đã hài lòng chưa?"}
+    DONE_M(["📋 Dừng để bạn tự kiểm thử thủ công"])
+    B6["4️⃣ Bước 6 · Viết kịch bản chạy tự động\nTái sử dụng phiên đăng nhập & kiểm tra chất lượng code"]
+    B7["4️⃣ Bước 7 · Chạy thử & Tự rút kinh nghiệm\nChạy lặp chống chập chờn, đề xuất bài học chờ duyệt"]
+    DONE_A(["🎉 Hoàn tất bàn giao bộ kiểm thử"])
+
+    START --> B0
+    B0 --> B1
+    B1 --> B2
+    B2 --> C1
+    C1 -->|"Có — cần hỏi lại"| H1
+    H1 --> B3
+    C1 -->|"Rõ ràng rồi"| B3
+    B3 --> B4
+    B4 --> B5
+    B5 --> C2
+    C2 -->|"Chưa — sửa lại"| B4
+    C2 -->|"Hài lòng — test tay"| DONE_M
+    C2 -->|"Hài lòng — chạy tự động"| B6
+    B6 --> B7
+    B7 --> DONE_A
+
+    classDef startend fill:#EEF2FF,stroke:#4F46E5,stroke-width:2px,color:#312E81
+    classDef stage1 fill:#EFF6FF,stroke:#3B82F6,stroke-width:1.5px,color:#1E3A8A
+    classDef stage2 fill:#FFFBEB,stroke:#F59E0B,stroke-width:1.5px,color:#78350F
+    classDef stage3 fill:#F0FDFA,stroke:#14B8A6,stroke-width:1.5px,color:#134E4A
+    classDef stage4 fill:#F0FDF4,stroke:#22C55E,stroke-width:1.5px,color:#14532D
+    classDef gate1 fill:#FEF9C3,stroke:#CA8A04,stroke-width:2px,color:#713F12
+    classDef gate2 fill:#FEF2F2,stroke:#EF4444,stroke-width:2.5px,color:#991B1B
+
+    class START,DONE_M,DONE_A startend
+    class B0,B1,B2 stage1
+    class B3 stage2
+    class B4,B5 stage3
+    class B6,B7 stage4
+    class C1,H1 gate1
+    class C2 gate2
 ```
-Step 0: module-intake ──────────────> Nghiên cứu chuẩn ngành & nạp cấu hình
-Step 1: codegraph-context-discovery ─> Phân tích AST, cây gọi hàm, dựng sơ đồ Mermaid
-Step 2: requirement-gap-analysis ───> Vạch trần kẽ hở logic & điểm ức chế UX
-   │
-   ├── [GATE 1: Làm Rõ Mâu Thuẫn — Tùy chọn] ──> Chỉ dừng hỏi nếu spec xung đột chặn luồng
-   │
-Step 3: playwright-investigation ────> [ZERO-BYPASS GATE] Xác minh lỗi sống (Playwright CLI / MCP)
-   │    & api-investigation           • Dual Proof: Ảnh chụp chú thích từng bước (evidence/ + bug-report.md)
-   │                                  • Script repro độc lập tests/repro/ (chạy --headed, KHÔNG --debug)
-   │
-Step 4: testcase-design ────────────> Coverage-First ISTQB (EP/BVA/State/Decision Table theo Tier S/M/L,
-   │                                  bỏ fix cứng số lượng) + Đường dẫn độc lập Grey-Box từ Mermaid
-Step 5: testcase-review-export ─────> Kiểm toán RTM + Grey-Box Path (path_coverage_validator.py),
-   │                                  xuất Excel 3-sheet 13 cột Pastel Badges (tra schema qua --schema)
-   │
-   └── [GATE 2: CHỐT CHẶN HÀI LÒNG] ──> BẮT BUỘC NGƯỜI DÙNG DUYỆT (Khóa mã băm SHA-256)
-        │
-        ├── Nhánh A: Hài lòng (Manual) ─> Dừng để kiểm thử thủ công
-        ├── Nhánh B: Yêu cầu sửa ───────> Quay lại Step 4 chỉnh sửa testcase
-        └── Nhánh C: Duyệt Automation ──> Chuyển tiếp Step 6
-             │
-Step 6: automation-implementation ──> Viết Playwright POM chuẩn Senior (Zero sleeps, C1-C6)
-Step 7: test-execution-debugging ───> Chạy Playwright CLI, tự sửa lỗi locator (tối đa 2 lần)
-        └── continuous-learning ────> Đúc kết bài học dự án (LRN) vào tri thức hệ thống
-```
+
+| Bước | Hệ thống làm gì? *(Ngôn ngữ dễ hiểu)* | Kết quả bạn nhận được |
+| :---: | :--- | :--- |
+| **0** | Đọc tài liệu yêu cầu (PDF/Word/Excel) và tham khảo cách các hệ thống lớn xử lý cùng tính năng. | Hồ sơ chuẩn ngành (`industry-benchmark-flows.md`) |
+| **1** | Quét mã nguồn thật để hiểu tính năng dùng làm gì, ai được dùng và luồng chạy đi qua đâu. | Bản đồ ngữ cảnh + sơ đồ luồng (`module-context.md`) |
+| **2** | Đối chiếu code với tài liệu & 5 bước trải nghiệm để tìm lỗ hổng, tách riêng tính năng bảo vệ đúng. | Danh sách lỗ hổng & rủi ro (`<module>-gaps.md`) |
+| **3** | **Bắt buộc chạy thử trực tiếp** trên trình duyệt và API để chứng minh lỗi có thật, chụp ảnh khoanh đỏ. | Báo cáo lỗi có ảnh chú thích (`<module>-bug-report.md`) & script tái hiện |
+| **4** | Thiết kế bộ kịch bản kiểm thử phủ đủ mọi nhánh luồng và giá trị biên bằng ngôn ngữ dễ hiểu. | Bộ testcase đầy đủ, không trùng lặp |
+| **5** | Tự kiểm tra độ phủ 100%, xuất file Excel 3 sheet đẹp mắt rồi **dừng lại chờ bạn duyệt**. | File `<module>-testcases.xlsx` (Khóa chữ ký SHA-256) |
+| **6** | Chỉ khi bạn đồng ý mới viết mã Playwright tự động chuẩn Senior và tự quét sạch lỗi code. | Bộ mã kiểm thử tự động `tests/specs/` sạch 0 lỗi |
+| **7** | Chạy thực tế trên trình duyệt, tự sửa lỗi locator (tối đa 2 lần) và đề xuất bài học cho lần sau. | Báo cáo chạy xanh & bài học tích lũy (chờ bạn duyệt) |
 
 ---
 
