@@ -36,60 +36,85 @@
 
 ## 🔄 2. Quy Trình 8 Bước & 2 Chốt Chặn Kiểm Soát Người Dùng
 
+> Hệ thống vận hành theo nguyên tắc **“Hiểu đúng code $\rightarrow$ Chạy thử tận mắt $\rightarrow$ Chờ người duyệt $\rightarrow$ Mới viết tự động”** — đảm bảo AI không bao giờ đoán mò hay tự ý hành động.
+
 ```mermaid
 flowchart TD
-    subgraph P1 ["🔍 GIAI ĐOẠN 1: KHÁM PHÁ & PHÂN TÍCH"]
-        S0["Step 0: module-intake\nPreflight CodeGraph, MarkItDown & Benchmark"]
-        S1["Step 1: codegraph-context-discovery\nQuét AST BFS, 3 Câu Hỏi Vàng & Mermaid"]
-        S2["Step 2: requirement-gap-analysis\n5 pha User Friction: GUARD / ADV / GAP"]
-        S0 --> S1 --> S2
+    START(["🚀 Bắt đầu: Bạn giao tính năng cần kiểm thử"])
+
+    subgraph G1 ["1️⃣  HIỂU NGHIỆP VỤ & ĐỌC MÃ NGUỒN"]
+        direction TB
+        B0["Bước 0 · Tiếp nhận yêu cầu\nĐọc tài liệu & xem các sản phẩm lớn làm thế nào"]
+        B1["Bước 1 · Vẽ bản đồ tính năng\nĐọc code thật & dựng sơ đồ luồng hoạt động"]
+        B2["Bước 2 · Soi lỗi & điểm gây khó chịu\nTìm chỗ code lệch tài liệu & điểm người dùng dễ bực"]
+        B0 --> B1 --> B2
     end
 
-    G1{"GATE 1 (Tùy chọn)\nSpec xung đột chặn luồng?"}
-    S2 --> G1
+    START --> B0
 
-    subgraph P2 ["🎭 GIAI ĐOẠN 2: KIỂM CHỨNG THỰC NGHIỆM (ZERO-BYPASS)"]
-        S3["Step 3: playwright-investigation & api-investigation\nDual Proof: Ảnh chú thích evidence/ + tests/repro/ (--headed)"]
+    C1{"🟡 CHỐT 1 (Tùy chọn)\nTài liệu có chỗ nào mâu thuẫn?"}
+    B2 --> C1
+    C1 -->|"Có — cần hỏi lại"| H1["💬 Hỏi BA / PO chốt nghiệp vụ"]
+    H1 --> B3
+
+    subgraph G2 ["2️⃣  CHẠY THỬ TẬN MẮT TRÊN TRÌNH DUYỆT (BẮT BUỘC)"]
+        B3["Bước 3 · Kiểm chứng lỗi thật\nMở web & API chạy thử, chụp ảnh khoanh đỏ chỗ lỗi\nvà loại bỏ hoàn toàn lỗi báo nhầm"]
     end
 
-    G1 -->|"Không / Đã làm rõ"| S3
-    G1 -->|"Có mâu thuẫn"| G1_WAIT["Dừng hỏi BA / PO chốt phương án"]
-    G1_WAIT --> S3
+    C1 -->|"Rõ ràng rồi"| B3
 
-    subgraph P3 ["📊 GIAI ĐOẠN 3: THIẾT KẾ TESTCASE & KIỂM TOÁN"]
-        S4["Step 4: testcase-design\nOption C ISTQB (EP/BVA/State/Decision Table) + Grey-Box Path"]
-        S5["Step 5: testcase-review-export\nRTM + path_coverage_validator.py -> Excel 3-sheet 13 cột"]
-        S3 --> S4 --> S5
+    subgraph G3 ["3️⃣  VIẾT TESTCASE & XUẤT FILE EXCEL"]
+        direction TB
+        B4["Bước 4 · Thiết kế kịch bản kiểm thử\nPhủ đủ mọi nhánh luồng, giá trị biên & tình huống xấu"]
+        B5["Bước 5 · Kiểm tra chéo & Xuất Excel\nĐảm bảo không sót yêu cầu, không trùng lặp"]
+        B4 --> B5
     end
 
-    G2{"🔴 GATE 2 (BẮT BUỘC)\nNgười dùng duyệt Excel?\n(Khóa mã băm SHA-256)"}
-    S5 --> G2
+    B3 --> B4
 
-    G2 -->|"Nhánh A: Hài lòng (Manual)"| END_M(["✅ Dừng để kiểm thử thủ công"])
-    G2 -->|"Nhánh B: Yêu cầu sửa"| S4
+    C2{"🔴 CHỐT 2 (BẮT BUỘC DỪNG)\nBạn xem file Excel — đã hài lòng chưa?"}
+    B5 --> C2
 
-    subgraph P4 ["🤖 GIAI ĐOẠN 4: SENIOR PLAYWRIGHT POM & TỰ HỌC"]
-        S6["Step 6: automation-implementation\nSenior POM (storageState, test.extend, C1-C6, Quality Gate)"]
-        S7["Step 7: test-execution-debugging\nChạy CLI --repeat-each=3, Auto-Fix tối đa 2 lần"]
-        S8["Step 7+: continuous-learning\nĐề xuất bài học LRN chờ duyệt"]
-        S6 --> S7 --> S8
+    C2 -->|"Chưa — cần chỉnh thêm"| B4
+    C2 -->|"Hài lòng — tự test tay"| DONE_M(["📋 Dừng tại đây để bạn kiểm thử thủ công"])
+
+    subgraph G4 ["4️⃣  VIẾT MÃ TỰ ĐỘNG & TỰ RÚT KINH NGHIỆM"]
+        direction TB
+        B6["Bước 6 · Viết kịch bản chạy tự động\nTái sử dụng phiên đăng nhập, kiểm tra chất lượng code"]
+        B7["Bước 7 · Chạy thử & Tự sửa lỗi nhỏ\nChạy lặp nhiều lần chống chập chờn, ghi nhận bài học"]
+        B6 --> B7
     end
 
-    G2 -->|"Nhánh C: Duyệt Automation"| S6
-    S8 --> END_A(["🎉 Hoàn tất bàn giao"])
+    C2 -->|"Hài lòng — viết tự động luôn"| B6
+    B7 --> DONE_A(["🎉 Hoàn tất bàn giao bộ kiểm thử"])
 
-    classDef discover fill:#DBEAFE,stroke:#2563EB,stroke-width:1.5px,color:#1E3A8A
-    classDef verify fill:#FEF3C7,stroke:#D97706,stroke-width:1.5px,color:#92400E
-    classDef design fill:#CCFBF1,stroke:#0D9488,stroke-width:1.5px,color:#134E4A
-    classDef gate fill:#FEE2E2,stroke:#DC2626,stroke-width:2px,color:#991B1B
-    classDef auto fill:#DCFCE7,stroke:#16A34A,stroke-width:1.5px,color:#14532D
+    classDef startend fill:#EEF2FF,stroke:#4F46E5,stroke-width:2px,color:#312E81
+    classDef stage1 fill:#EFF6FF,stroke:#3B82F6,stroke-width:1.5px,color:#1E3A8A
+    classDef stage2 fill:#FFFBEB,stroke:#F59E0B,stroke-width:1.5px,color:#78350F
+    classDef stage3 fill:#F0FDFA,stroke:#14B8A6,stroke-width:1.5px,color:#134E4A
+    classDef stage4 fill:#F0FDF4,stroke:#22C55E,stroke-width:1.5px,color:#14532D
+    classDef gate1 fill:#FEF9C3,stroke:#CA8A04,stroke-width:2px,color:#713F12
+    classDef gate2 fill:#FEF2F2,stroke:#EF4444,stroke-width:2.5px,color:#991B1B
 
-    class S0,S1,S2 discover
-    class S3 verify
-    class S4,S5 design
-    class G1,G1_WAIT,G2 gate
-    class S6,S7,S8,END_M,END_A auto
+    class START,DONE_M,DONE_A startend
+    class B0,B1,B2 stage1
+    class B3 stage2
+    class B4,B5 stage3
+    class B6,B7 stage4
+    class C1,H1 gate1
+    class C2 gate2
 ```
+
+| Bước | Hệ thống làm gì? *(Ngôn ngữ dễ hiểu)* | Kết quả bạn nhận được |
+| :---: | :--- | :--- |
+| **0** | Đọc tài liệu yêu cầu (PDF/Word/Excel) và tham khảo cách các hệ thống lớn xử lý cùng tính năng. | Hồ sơ chuẩn ngành (`industry-benchmark-flows.md`) |
+| **1** | Quét mã nguồn thật để hiểu tính năng dùng làm gì, ai được dùng và luồng chạy đi qua đâu. | Bản đồ ngữ cảnh + sơ đồ luồng (`module-context.md`) |
+| **2** | Đối chiếu code với tài liệu & 5 bước trải nghiệm để tìm lỗ hổng, tách riêng tính năng bảo vệ đúng. | Danh sách lỗ hổng & rủi ro (`<module>-gaps.md`) |
+| **3** | **Bắt buộc chạy thử trực tiếp** trên trình duyệt và API để chứng minh lỗi có thật, chụp ảnh khoanh đỏ. | Báo cáo lỗi có ảnh chú thích (`<module>-bug-report.md`) & script tái hiện |
+| **4** | Thiết kế bộ kịch bản kiểm thử phủ đủ mọi nhánh luồng và giá trị biên bằng ngôn ngữ dễ hiểu. | Bộ testcase đầy đủ, không trùng lặp |
+| **5** | Tự kiểm tra độ phủ 100%, xuất file Excel 3 sheet đẹp mắt rồi **dừng lại chờ bạn duyệt**. | File `<module>-testcases.xlsx` (Khóa chữ ký SHA-256) |
+| **6** | Chỉ khi bạn đồng ý mới viết mã Playwright tự động chuẩn Senior và tự quét sạch lỗi code. | Bộ mã kiểm thử tự động `tests/specs/` sạch 0 lỗi |
+| **7** | Chạy thực tế trên trình duyệt, tự sửa lỗi locator (tối đa 2 lần) và đề xuất bài học cho lần sau. | Báo cáo chạy xanh & bài học tích lũy (chờ bạn duyệt) |
 
 ---
 
