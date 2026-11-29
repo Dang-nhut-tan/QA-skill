@@ -4,13 +4,13 @@ description: >-
   Audits inconsistencies, missing business rules, and contradictions between code and specifications.
   Analyzes dual-dimension impact: User Experience (UX) degradation and future technical bug prediction.
   Synthesizes industry benchmark discrepancies from industry-benchmark-flows.md and compiles <module>-gaps.md
-  with a clean numbered format (1, 2, 3...) before handing over to Step 2.5 (gap-reproduction).
+  with a clean numbered format (1, 2, 3...) before handing over to Step 3 (gap-reproduction).
 ---
 
 # Skill: Requirement Gap Analysis (Step 2)
 
 ## 1. Description & Trigger Conditions
-* **Purpose:** Audit the reconstructed codebase context against available requirements and industry benchmarks, uncover discrepancies, ambiguities, and potential defects, assess dual-dimension impact (User Experience degradation and future technical risk), compile the numbered gap catalogue (`<module>-gaps.md`), and hand over suspected items to **Step 2.5 (`gap-reproduction`)** for live verification and Playwright reproduction script authoring.
+* **Purpose:** Audit the reconstructed codebase context against available requirements and industry benchmarks, uncover discrepancies, ambiguities, and potential defects, assess dual-dimension impact (User Experience degradation and future technical risk), compile the numbered gap catalogue (`<module>-gaps.md`), and hand over suspected items to **Step 3 (`gap-reproduction`)** for live verification and Playwright reproduction script authoring.
 * **Triggers:**
   * Completed `codegraph-context-discovery` in full workflow orchestrator (`GAP_ANALYSIS`).
   * Direct user request to analyze requirement gaps for a module.
@@ -85,4 +85,4 @@ For every suspected gap (`GAP-xxx`), conduct a rigorous dual-dimension evaluatio
 
 ## 4. Expected Outputs
 * `<module>-gaps.md` containing Verified Security Guards (`GUARD-xxx`, PASS) and the numbered list of suspected gaps (`### 1. GAP-001`, `### 2. GAP-002`...).
-* State transitioned to `RUNTIME_INVESTIGATION` for Step 2.5 processing.
+* State transitioned to `RUNTIME_INVESTIGATION` for Step 3 processing.

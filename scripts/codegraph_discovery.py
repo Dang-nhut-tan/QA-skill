@@ -32,6 +32,60 @@ if hasattr(sys.stdout, "reconfigure"):
 
 SYSTEM_ROOT = Path(__file__).resolve().parent.parent
 
+# Token Optimization: Central constant bounding CodeGraph Level 4 implementation snippets
+MAX_SNIPPET_LINES = 60
+
+def extract_bounded_snippet(
+    lines: List[str],
+    start_line: int,
+    end_line: int,
+    file_path: str = "",
+    max_lines: int = MAX_SNIPPET_LINES,
+    requested_start_line: Optional[int] = None
+) -> Dict[str, Any]:
+    """
+    Extracts a bounded snippet from source lines, capping at max_lines.
+    Supports requesting a continuation slice starting at requested_start_line.
+    """
+    effective_start = requested_start_line if requested_start_line is not None else start_line
+    effective_start = max(start_line, effective_start)
+
+    s_idx = max(0, effective_start - 1)
+    e_idx = min(len(lines), end_line)
+
+    total_candidate_lines = max(0, end_line - start_line + 1)
+    remaining_lines = max(0, e_idx - s_idx)
+
+    if remaining_lines <= max_lines:
+        slice_lines = lines[s_idx:e_idx]
+        returned_count = len(slice_lines)
+        return {
+            "snippet": "\n".join(slice_lines),
+            "truncated": False,
+            "original_line_count": total_candidate_lines,
+            "returned_line_count": returned_count,
+            "continuation_hint": None,
+            "start_line": effective_start,
+            "end_line": effective_start + returned_count - 1 if returned_count > 0 else effective_start
+        }
+    else:
+        slice_end_idx = s_idx + max_lines
+        slice_lines = lines[s_idx:slice_end_idx]
+        returned_count = len(slice_lines)
+        next_line = effective_start + returned_count
+        return {
+            "snippet": "\n".join(slice_lines),
+            "truncated": True,
+            "original_line_count": total_candidate_lines,
+            "returned_line_count": returned_count,
+            "continuation_hint": {
+                "file": file_path,
+                "next_start_line": next_line
+            },
+            "start_line": effective_start,
+            "end_line": effective_start + returned_count - 1
+        }
+
 def find_block_end(content: str, start_pos: int) -> int:
     """
     Finds the line number where the code block starting at start_pos closes its matching curly brace.
@@ -518,10 +572,22 @@ class MethodDiscoveryEngine:
             if full_p.exists():
                 try:
                     all_lines = full_p.read_text(encoding="utf-8").splitlines()
-                    s_idx = max(0, candidate["start_line"] - 1)
-                    e_idx = min(len(all_lines), candidate["end_line"])
-                    snippet = "\n".join(all_lines[s_idx:e_idx])
-                    result["implementation"] = snippet
+                    s_line = candidate.get("start_line", 1)
+                    e_line = candidate.get("end_line", len(all_lines))
+                    req_start = candidate.get("requested_start_line")
+                    bounded = extract_bounded_snippet(
+                        lines=all_lines,
+                        start_line=s_line,
+                        end_line=e_line,
+                        file_path=candidate["file_path"],
+                        max_lines=MAX_SNIPPET_LINES,
+                        requested_start_line=req_start
+                    )
+                    result["implementation"] = bounded["snippet"]
+                    result["truncated"] = bounded["truncated"]
+                    result["original_line_count"] = bounded["original_line_count"]
+                    result["returned_line_count"] = bounded["returned_line_count"]
+                    result["continuation_hint"] = bounded["continuation_hint"]
                 except (OSError, UnicodeError, KeyError, TypeError) as ex:
                     result["implementation_error"] = str(ex)
 
@@ -841,14 +907,21 @@ class MethodDiscoveryEngine:
                 lines = fpath.read_text(encoding="utf-8", errors="ignore").splitlines()
                 s_line = max(0, node["start_line"] - 1)
                 e_line = min(len(lines), node["end_line"])
-                body = "\n".join(lines[s_line:e_line])
+                full_body = "\n".join(lines[s_line:e_line])
                 
-                branches = len(branch_pattern.findall(body))
-                is_rule_matrix = bool(rule_matrix_pattern.search(body))
+                branches = len(branch_pattern.findall(full_body))
+                is_rule_matrix = bool(rule_matrix_pattern.search(full_body))
                 
                 # Dual-Factor Heuristic: Cyclomatic Complexity M >= 2 OR Declarative Rule Matrix
                 if branches >= 2 or is_rule_matrix:
                     reason = f"Cyclomatic Complexity M={branches + 1}" if branches >= 2 else "Declarative Rule Matrix"
+                    bounded = extract_bounded_snippet(
+                        lines=lines,
+                        start_line=node["start_line"],
+                        end_line=node["end_line"],
+                        file_path=str(node["file_path"]),
+                        max_lines=MAX_SNIPPET_LINES
+                    )
                     adaptive_snippets.append({
                         "id": node["id"],
                         "name": node["name"],
@@ -856,14 +929,49 @@ class MethodDiscoveryEngine:
                         "start_line": node["start_line"],
                         "end_line": node["end_line"],
                         "signature": node["signature"],
-                        "body": body,
-                        "reason": reason
+                        "body": bounded["snippet"],
+                        "reason": reason,
+                        "truncated": bounded["truncated"],
+                        "original_line_count": bounded["original_line_count"],
+                        "returned_line_count": bounded["returned_line_count"],
+                        "continuation_hint": bounded["continuation_hint"]
                     })
             except (sqlite3.Error, OSError, UnicodeError, KeyError, TypeError) as exc:
                 logger.warning("Unable to inspect adaptive candidate %s: %s", nid, exc)
                 continue
                 
         return adaptive_snippets
+
+    def get_snippet_slice(
+        self,
+        file_path: str,
+        start_line: int,
+        end_line: Optional[int] = None,
+        max_lines: int = MAX_SNIPPET_LINES
+    ) -> Dict[str, Any]:
+        """
+        Retrieves a continuation or targeted code slice by line range.
+        Allows requesting the next segment of a truncated snippet.
+        """
+        full_p = self.repo_path / file_path
+        if not full_p.exists():
+            return {
+                "snippet": "",
+                "truncated": False,
+                "original_line_count": 0,
+                "returned_line_count": 0,
+                "continuation_hint": None,
+                "error": f"File not found: {file_path}"
+            }
+        all_lines = full_p.read_text(encoding="utf-8", errors="ignore").splitlines()
+        e_line = end_line if end_line is not None else len(all_lines)
+        return extract_bounded_snippet(
+            lines=all_lines,
+            start_line=start_line,
+            end_line=e_line,
+            file_path=file_path,
+            max_lines=max_lines
+        )
 
 
 if __name__ == "__main__":

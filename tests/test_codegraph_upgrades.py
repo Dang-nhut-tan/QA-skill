@@ -568,5 +568,145 @@ export async function createOrder(
         self.assertIn("options?: CheckoutOptions", sig)
         self.assertNotIn("const total =", sig, "Implementation body should be excluded")
 
+
+class TestCodeGraphSnippetLimits(unittest.TestCase):
+    """
+    Task 2: Regression test suite verifying MAX_SNIPPET_LINES = 60 bounding,
+    exact 20/60/61/500 line contracts, metadata continuation hints, and slice queries.
+    """
+
+    def test_codegraph_snippet_limit_constant(self):
+        from scripts.codegraph_discovery import MAX_SNIPPET_LINES
+        self.assertEqual(MAX_SNIPPET_LINES, 60)
+
+    def test_codegraph_snippet_20_lines_untruncated(self):
+        """Case 20 lines: Must not be truncated."""
+        from scripts.codegraph_discovery import extract_bounded_snippet, MAX_SNIPPET_LINES
+        lines = [f"line_{i}" for i in range(1, 21)]  # 20 lines
+        res = extract_bounded_snippet(lines, start_line=1, end_line=20, file_path="src/service.ts")
+        self.assertFalse(res["truncated"])
+        self.assertEqual(res["original_line_count"], 20)
+        self.assertEqual(res["returned_line_count"], 20)
+        self.assertIsNone(res["continuation_hint"])
+        self.assertEqual(len(res["snippet"].splitlines()), 20)
+
+    def test_codegraph_snippet_60_lines_untruncated(self):
+        """Case 60 lines: Boundary maximum untruncated."""
+        from scripts.codegraph_discovery import extract_bounded_snippet
+        lines = [f"line_{i}" for i in range(1, 61)]  # exactly 60 lines
+        res = extract_bounded_snippet(lines, start_line=1, end_line=60, file_path="src/service.ts")
+        self.assertFalse(res["truncated"])
+        self.assertEqual(res["original_line_count"], 60)
+        self.assertEqual(res["returned_line_count"], 60)
+        self.assertIsNone(res["continuation_hint"])
+        self.assertEqual(len(res["snippet"].splitlines()), 60)
+
+    def test_codegraph_snippet_61_lines_truncated_with_metadata(self):
+        """Case 61 lines: Boundary off-by-one must be truncated to 60 with continuation hint."""
+        from scripts.codegraph_discovery import extract_bounded_snippet
+        lines = [f"line_{i}" for i in range(1, 62)]  # 61 lines
+        res = extract_bounded_snippet(lines, start_line=1, end_line=61, file_path="src/service.ts")
+        self.assertTrue(res["truncated"])
+        self.assertEqual(res["original_line_count"], 61)
+        self.assertEqual(res["returned_line_count"], 60)
+        self.assertEqual(res["continuation_hint"], {
+            "file": "src/service.ts",
+            "next_start_line": 61
+        })
+        self.assertEqual(len(res["snippet"].splitlines()), 60)
+        self.assertTrue(res["snippet"].startswith("line_1"))
+        self.assertTrue(res["snippet"].endswith("line_60"))
+
+    def test_codegraph_snippet_500_lines_truncated_and_continuation_slice(self):
+        """Case 500 lines: Truncated to 60 lines, and continuation slice retrieves next segment."""
+        from scripts.codegraph_discovery import MethodDiscoveryEngine
+        with tempfile.TemporaryDirectory() as td:
+            repo_p = Path(td)
+            code_dir = repo_p / "src"
+            code_dir.mkdir(parents=True)
+            big_file = code_dir / "large_function.ts"
+            
+            # Generate 500 lines function
+            file_lines = ["export function processLargePayload() {"]
+            for i in range(2, 500):
+                file_lines.append(f"  const step_{i} = doStep({i});")
+            file_lines.append("  return true;\n}")  # line 500
+            big_file.write_text("\n".join(file_lines), encoding="utf-8")
+
+            engine = MethodDiscoveryEngine(repo_p)
+            # 1. Initial Level 4 query from start_line 1 to 500
+            cand = {
+                "name": "processLargePayload",
+                "file_path": "src/large_function.ts",
+                "start_line": 1,
+                "end_line": 500,
+                "signature": "(): boolean",
+                "kind": "function"
+            }
+            ctx = engine.get_progressive_context(cand, target_level=4)
+            self.assertTrue(ctx["truncated"])
+            self.assertEqual(ctx["original_line_count"], 500)
+            self.assertEqual(ctx["returned_line_count"], 60)
+            self.assertEqual(ctx["continuation_hint"], {
+                "file": "src/large_function.ts",
+                "next_start_line": 61
+            })
+            self.assertEqual(len(ctx["implementation"].splitlines()), 60)
+
+            # 2. Query continuation slice by line range
+            next_start = ctx["continuation_hint"]["next_start_line"]
+            slice_res = engine.get_snippet_slice("src/large_function.ts", start_line=next_start, end_line=500)
+            self.assertTrue(slice_res["truncated"])
+            self.assertEqual(slice_res["start_line"], 61)
+            self.assertEqual(slice_res["returned_line_count"], 60)
+            self.assertEqual(slice_res["continuation_hint"]["next_start_line"], 121)
+            self.assertEqual(len(slice_res["snippet"].splitlines()), 60)
+            self.assertTrue(slice_res["snippet"].startswith("  const step_61 = doStep(61);"))
+
+            engine.close()
+
+    def test_codegraph_snippet_truncation_does_not_break_discovery_status(self):
+        """Verify that snippet truncation does not mark discovery status as DISCOVERY_INCOMPLETE."""
+        from scripts.codegraph_discovery import MethodDiscoveryEngine
+        with tempfile.TemporaryDirectory() as td:
+            repo_p = Path(td)
+            code_dir = repo_p / "src"
+            code_dir.mkdir(parents=True)
+            calc_file = code_dir / "complex.ts"
+            
+            # Function with 80 lines and cyclomatic complexity (branches >= 2)
+            func_lines = ["export function complexLogic(x: number) {"]
+            for i in range(2, 79):
+                if i in (10, 20, 30):
+                    func_lines.append(f"  if (x > {i}) {{ return {i}; }}")
+                else:
+                    func_lines.append(f"  let val_{i} = x + {i};")
+            func_lines.append("  return 0;\n}")
+            calc_file.write_text("\n".join(func_lines), encoding="utf-8")
+
+            # Setup minimal codegraph DB
+            db_dir = repo_p / ".codegraph"
+            db_dir.mkdir()
+            db_p = db_dir / "codegraph.db"
+            conn = sqlite3.connect(str(db_p))
+            conn.execute("CREATE TABLE nodes (id TEXT PRIMARY KEY, name TEXT, kind TEXT, file_path TEXT, start_line INTEGER, end_line INTEGER, signature TEXT, is_exported INTEGER)")
+            conn.execute("CREATE TABLE edges (id TEXT PRIMARY KEY, source TEXT, target TEXT, kind TEXT, file_path TEXT, line INTEGER)")
+            conn.execute("INSERT INTO nodes VALUES ('n1', 'complexLogic', 'function', 'src/complex.ts', 1, 80, 'complexLogic(x: number)', 1)")
+            conn.commit()
+            conn.close()
+
+            engine = MethodDiscoveryEngine(repo_p)
+            snippets = engine.discover_adaptive_core_snippets("Incomplete spec test")
+            self.assertEqual(len(snippets), 1)
+            snip = snippets[0]
+            self.assertTrue(snip["truncated"])
+            self.assertEqual(snip["original_line_count"], 80)
+            self.assertEqual(snip["returned_line_count"], 60)
+            self.assertIn("Cyclomatic Complexity", snip["reason"])
+
+            # Discovery status must NOT be incomplete
+            self.assertNotEqual(engine.last_traversal_report.get("discovery_status"), "DISCOVERY_INCOMPLETE")
+            engine.close()
+
 if __name__ == "__main__":
     unittest.main()

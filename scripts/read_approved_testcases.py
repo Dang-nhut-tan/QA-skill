@@ -28,6 +28,18 @@ REQUIRED_COLUMNS = [
     "Test Data", "Test Steps", "Expected Result", "Severity", "Automation Ready"
 ]
 
+FORMULA_ESCAPE_PREFIXES = ("=", "+", "-", "@")
+
+
+def desanitize_cell_value(val: Any) -> str:
+    """Reverse the formula escape prefix added by export_testcases.py (OWASP CWE-1236)."""
+    if val is None:
+        return ""
+    text = str(val).strip()
+    if text.startswith("'") and len(text) > 1 and text[1] in FORMULA_ESCAPE_PREFIXES:
+        return text[1:]
+    return text
+
 
 def parse_automation_ready_val(val: Any, row_idx: int) -> bool:
     if val is None:
@@ -104,17 +116,17 @@ def parse_approved_workbook(excel_path: Path) -> Dict[str, Any]:
         tc_item = {
             "row_number": row_idx,
             "id": tc_id_str,
-            "module": str(ws.cell(row=row_idx, column=col_map["Module"]).value or "").strip(),
-            "name": str(ws.cell(row=row_idx, column=col_map["Test Case Name"]).value or "").strip(),
-            "preconditions": str(ws.cell(row=row_idx, column=col_map["Preconditions"]).value or "").strip(),
-            "test_data": str(ws.cell(row=row_idx, column=col_map["Test Data"]).value or "").strip(),
-            "steps": str(ws.cell(row=row_idx, column=col_map["Test Steps"]).value or "").strip(),
-            "expected_result": str(ws.cell(row=row_idx, column=col_map["Expected Result"]).value or "").strip(),
+            "module": desanitize_cell_value(ws.cell(row=row_idx, column=col_map["Module"]).value),
+            "name": desanitize_cell_value(ws.cell(row=row_idx, column=col_map["Test Case Name"]).value),
+            "preconditions": desanitize_cell_value(ws.cell(row=row_idx, column=col_map["Preconditions"]).value),
+            "test_data": desanitize_cell_value(ws.cell(row=row_idx, column=col_map["Test Data"]).value),
+            "steps": desanitize_cell_value(ws.cell(row=row_idx, column=col_map["Test Steps"]).value),
+            "expected_result": desanitize_cell_value(ws.cell(row=row_idx, column=col_map["Expected Result"]).value),
             "severity": str(ws.cell(row=row_idx, column=col_map["Severity"]).value or "").strip(),
             "automation_ready": "Yes" if is_ready else "No",
-            "automation_blocker": str(ws.cell(row=row_idx, column=col_map.get("Automation Blocker", 10)).value or "").strip() if "Automation Blocker" in col_map else "",
+            "automation_blocker": desanitize_cell_value(ws.cell(row=row_idx, column=col_map.get("Automation Blocker", 10)).value) if "Automation Blocker" in col_map else "",
             "requirement_ref": str(ws.cell(row=row_idx, column=col_map.get("Requirement Reference", 11)).value or "").strip() if "Requirement Reference" in col_map else "",
-            "notes": str(ws.cell(row=row_idx, column=col_map.get("Notes", 12)).value or "").strip() if "Notes" in col_map else "",
+            "notes": desanitize_cell_value(ws.cell(row=row_idx, column=col_map.get("Notes", 12)).value) if "Notes" in col_map else "",
             "status": str(ws.cell(row=row_idx, column=col_map.get("Status", 13)).value or "Pending").strip() if "Status" in col_map else "Pending"
         }
 
@@ -147,6 +159,22 @@ def print_summary(res: Dict[str, Any]):
             blocker = f" - Reason: {tc['automation_blocker']}" if tc.get("automation_blocker") else ""
             print(f"  - [{tc['id']}] {tc['name']}{blocker}")
 
+def print_ready_summary(res: Dict[str, Any], max_items: int = 5) -> None:
+    """Print a bounded executive summary of ready test cases (<= 10 lines) to avoid context flooding."""
+    excel_name = Path(res.get("excel_path", "workbook.xlsx")).name
+    total = res.get("total_cases", len(res.get("ready_testcases", [])))
+    ready_count = res.get("automation_ready_count", len(res.get("ready_testcases", [])))
+    skipped = res.get("skipped_count", total - ready_count)
+    print(f"[OK] Ingested: {excel_name}")
+    print(f"Total: {total} | Ready: {ready_count} | Skipped: {skipped}")
+    ready_cases = res.get("ready_testcases", [])
+    if ready_cases:
+        print("Ready for Automation:")
+        for tc in ready_cases[:max_items]:
+            print(f"  - [{tc['id']}] {tc['name']} ({tc['severity']})")
+        if len(ready_cases) > max_items:
+            print(f"  ... and {len(ready_cases) - max_items} more ready test cases")
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Read and validate approved Excel test case workbook.")
@@ -166,7 +194,24 @@ if __name__ == "__main__":
         print(f"[ERROR] {res.get('error')}", file=sys.stderr)
         sys.exit(1)
 
-    # 1. If output file requested, write full JSON to disk
+    # 1. If ready-only combined with output file requested: write clean ready payload to disk
+    if args.ready_only and args.output:
+        out_p = Path(args.output)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "success": True,
+            "excel_path": str(file_p.resolve()),
+            "total_cases": res.get("total_cases", len(res["ready_testcases"])),
+            "total_ready": len(res["ready_testcases"]),
+            "ready_testcases": res["ready_testcases"]
+        }
+        with open(out_p, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        print(f"[SAVED] Automation-ready test cases saved to: {out_p}")
+        print_ready_summary(res)
+        sys.exit(0)
+
+    # 2. If output file requested (full workbook JSON)
     if args.output:
         out_p = Path(args.output)
         out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -176,7 +221,7 @@ if __name__ == "__main__":
         print_summary(res)
         sys.exit(0)
 
-    # 2. If single ID requested
+    # 3. If single ID requested
     if args.tc_id:
         target = next((tc for tc in res["ready_testcases"] + res["skipped_testcases"] if tc["id"].lower() == args.tc_id.lower()), None)
         if target:
@@ -186,7 +231,7 @@ if __name__ == "__main__":
             sys.exit(1)
         sys.exit(0)
 
-    # 3. If ready-only requested
+    # 4. If ready-only requested to stdout
     if args.ready_only:
         payload = {
             "success": True,
@@ -196,10 +241,10 @@ if __name__ == "__main__":
         print(json.dumps(payload, indent=2 if args.json else None, ensure_ascii=False))
         sys.exit(0)
 
-    # 4. If raw JSON requested
+    # 5. If raw JSON requested
     if args.json:
         print(json.dumps(res, indent=2, ensure_ascii=False))
         sys.exit(0)
 
-    # 5. Default / --summary: Print high-signal token-optimized summary
+    # 6. Default / --summary: Print high-signal token-optimized summary
     print_summary(res)

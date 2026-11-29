@@ -93,7 +93,7 @@ FORMULA_PREFIXES = ("=", "+", "-", "@")
 
 def sanitize_cell_value(val):
     """Prevent untrusted workbook text from being interpreted as a formula or DDE command."""
-    if isinstance(val, str) and val.startswith(FORMULA_PREFIXES):
+    if isinstance(val, str) and val.lstrip().startswith(FORMULA_PREFIXES):
         return f"'{val}"
     return val
 
@@ -213,7 +213,7 @@ def export_to_excel(data: Dict[str, Any], output_path: Path):
     testcases = data.get("testcases", [])
     max_val_tc = max(1000, len(testcases) + 500)
 
-    dv_severity = DataValidation(type="list", formula1='"Chặn,Sai,Nhỏ"', allow_blank=True)
+    dv_severity = DataValidation(type="list", formula1='"Critical,Major,Minor,Chặn,Sai,Nhỏ"', allow_blank=True)
     ws_tc.add_data_validation(dv_severity)
     dv_severity.add(f"H2:H{max_val_tc}")
 
@@ -521,7 +521,60 @@ def build_template(output_path: Path):
     export_to_excel(sample_payload, output_path)
     print(f"[OK] Generated high-end polished Excel template at: {output_path}")
 
+def print_export_schema():
+    sample = {
+        "summary": {
+            "module_name": "Authentication",
+            "environment_assumptions": "Staging / Local web container"
+        },
+        "testcases": [
+            {
+                "id": "TC-AUTH-001",
+                "module": "Authentication",
+                "name": "Verify successful login with valid credentials",
+                "preconditions": "User account exists and active",
+                "test_data": "user@corp.internal / secretPass",
+                "steps": "1. Navigate to /login\n2. Fill credentials\n3. Click Submit",
+                "expected_result": "Redirected to /dashboard",
+                "severity": "Critical",
+                "automation_ready": "Yes",
+                "automation_blocker": "",
+                "requirement_ref": "REQ-AUTH-01",
+                "notes": "Core Happy Path",
+                "status": "Pending"
+            }
+        ],
+        "gaps": [
+            {
+                "id": "GAP-01",
+                "related_flow": "Login Flow",
+                "current_evidence": "src/auth.ts:42",
+                "uncertainty": "No rate limiting on failed logins",
+                "ux_impact": "Account lockout without warning",
+                "future_risk": "Brute-force attack vulnerability",
+                "question_for_ba": "Should we lock account after 5 failed attempts?",
+                "suggested_options": "A) Lock 15 mins\nB) CAPTCHA trigger",
+                "status": "Clarified"
+            }
+        ]
+    }
+    print(json.dumps(sample, indent=2, ensure_ascii=False))
+
 if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help"):
+        print("Usage: python export_testcases.py <input_data.json> <output_workbook.xlsx>")
+        print("       python export_testcases.py --template [output_template.xlsx]")
+        print("       python export_testcases.py --schema")
+        print("\nOptions:")
+        print("  -h, --help     Show this help message and exit (exit code 0)")
+        print("  -s, --schema   Print expected JSON schema for <input_data.json> and exit (exit code 0)")
+        print("  --template     Generate high-end template workbook")
+        sys.exit(0)
+
+    if len(sys.argv) >= 2 and sys.argv[1] in ("-s", "--schema"):
+        print_export_schema()
+        sys.exit(0)
+
     if len(sys.argv) == 2 and sys.argv[1] == "--template":
         out = Path(__file__).resolve().parent.parent / "templates" / "testcase-template.xlsx"
         build_template(out)
@@ -531,6 +584,7 @@ if __name__ == "__main__":
     elif len(sys.argv) < 3:
         print("Usage: python export_testcases.py <input_data.json> <output_workbook.xlsx>")
         print("       python export_testcases.py --template [output_template.xlsx]")
+        print("       python export_testcases.py --schema")
         sys.exit(1)
     else:
         in_file = Path(sys.argv[1])

@@ -91,7 +91,14 @@ def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
         # 2. Must possess valid execution evidence artifact
         has_evidence = any(
             k in artifacts and artifacts[k]
-            for k in ["approved_excel", "test_summary", "quick_audit_report", "excel_testcases", "test_execution_report"]
+            for k in [
+                "approved_excel",
+                "test_summary",
+                "automation_summary",
+                "quick_audit_report",
+                "excel_testcases",
+                "test_execution_report",
+            ]
         )
         if not has_evidence and not test_runs and "INITIALIZED" in completed_steps:
             violations.append(LintViolation(
@@ -136,12 +143,24 @@ def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
     # Rule QA-004: Approval Gate Protection
     if current_state in ["AUTOMATION_IMPLEMENTATION", "AUTOMATION_EXECUTION"] or ("AUTOMATION_IMPLEMENTATION" in completed_steps):
         has_approval = False
-        if data.get("approval_token"):
+        approval_obj = data.get("approval")
+        if isinstance(approval_obj, dict) and approval_obj.get("approved") is True and (
+            approval_obj.get("token")
+            or (approval_obj.get("approved_by") == "human" and approval_obj.get("artifact_hash"))
+        ):
+            has_approval = True
+        elif data.get("approval_token"):
             has_approval = True
         else:
             for entry in history:
                 if entry.get("to_state") == "AUTOMATION_IMPLEMENTATION":
-                    if "approval" in entry.get("note", "").lower() or entry.get("approval_token"):
+                    meta = entry.get("metadata") or {}
+                    if entry.get("approval_token") or meta.get("approval_token"):
+                        has_approval = True
+                        break
+                    note_lower = entry.get("note", "").lower()
+                    negations = ["without", "bypass", "no ", "rejected", "denied", "skip", "override"]
+                    if ("approved" in note_lower or "approval" in note_lower) and not any(neg in note_lower for neg in negations):
                         has_approval = True
                         break
         if not has_approval:

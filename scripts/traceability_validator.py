@@ -132,7 +132,13 @@ def validate_traceability(data: Dict[str, Any]) -> Dict[str, Any]:
     # If explicit requirements list is provided, verify 100% coverage
     if declared_requirements:
         for req in declared_requirements:
-            req_clean = req.strip()
+            # Support both List[str] ("REQ-01") and List[dict] ({"id": "REQ-01", ...} per --schema)
+            if isinstance(req, dict):
+                req_clean = str(req.get("id") or req.get("requirement_id") or "").strip()
+            else:
+                req_clean = str(req).strip()
+            if not req_clean:
+                continue
             # Match if req is a token or part of any token
             # Exact token matching or word boundary regex (prevents 'REQ-1' from falsely matching 'REQ-10', 'REQ-100')
             matched = False
@@ -166,7 +172,7 @@ def validate_traceability(data: Dict[str, Any]) -> Dict[str, Any]:
     duplicate_groups = []
     checked_pairs = set()
     seen_names = {}      # norm_name -> (tc_id, tc_dict)
-    seen_behaviors = {}  # (norm_steps, norm_exp, norm_pre) -> (tc_id, tc_dict)
+    seen_behaviors = {}  # (norm_steps, norm_exp, norm_pre, norm_data) -> (tc_id, tc_dict)
     
     for idx, tc in enumerate(testcases):
         tc_id = tc.get("id", f"Row{idx}")
@@ -174,6 +180,7 @@ def validate_traceability(data: Dict[str, Any]) -> Dict[str, Any]:
         n_steps = normalize_text(tc.get("steps", ""))
         n_exp = normalize_text(tc.get("expected_result", ""))
         n_pre = normalize_text(tc.get("preconditions", ""))
+        n_data = normalize_text(tc.get("test_data", ""))
         
         # Check exact duplicate name
         if n_name:
@@ -193,9 +200,10 @@ def validate_traceability(data: Dict[str, Any]) -> Dict[str, Any]:
             else:
                 seen_names[n_name] = (tc_id, tc)
                 
-        # Check identical behavior (steps, expected result, preconditions)
+        # Check identical behavior (steps, expected result, preconditions, test_data)
+        # Including n_data prevents false duplicate flags on distinct BVA/EP inputs (e.g. min-1 vs max+1)
         if n_steps and n_exp:
-            beh_key = (n_steps, n_exp, n_pre)
+            beh_key = (n_steps, n_exp, n_pre, n_data)
             if beh_key in seen_behaviors:
                 prior_id, prior_tc = seen_behaviors[beh_key]
                 pair_key = tuple(sorted([prior_id, tc_id]))
@@ -265,11 +273,43 @@ def print_report(audit_result: Dict[str, Any], compact: bool = False):
         for d in audit_result["duplicate_groups"]:
             print(f"  - Pair {d['pair']}: {d['reason']}")
 
+def print_traceability_schema():
+    sample = {
+        "requirements": [
+            {
+                "id": "REQ-01",
+                "name": "User Authentication & Session Management",
+                "source": "specs/auth.md#L12",
+                "type": "functional"
+            }
+        ],
+        "testcases": [
+            {
+                "id": "TC-AUTH-001",
+                "name": "Verify successful login with valid credentials",
+                "requirement_ref": "REQ-01",
+                "steps": "1. Enter valid email and password\n2. Click Login button",
+                "expected_result": "User lands on dashboard"
+            }
+        ]
+    }
+    print(json.dumps(sample, indent=2, ensure_ascii=False))
+
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         print("Usage: python traceability_validator.py <payload.json> [--compact|--json]")
-        sys.exit(1)
+        print("       python traceability_validator.py --schema")
+        print("\nOptions:")
+        print("  -h, --help     Show this help message and exit (exit code 0)")
+        print("  -s, --schema   Print expected JSON payload schema and exit (exit code 0)")
+        print("  --compact, -c  Print 1-line compact pass/fail summary")
+        print("  --json         Print full validation report in JSON format")
+        sys.exit(0 if len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help") else 1)
         
+    if sys.argv[1] in ("-s", "--schema"):
+        print_traceability_schema()
+        sys.exit(0)
+
     p = Path(sys.argv[1])
     if not p.exists():
         print(f"File not found: {p}")

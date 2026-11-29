@@ -36,8 +36,10 @@ All test cases designed by the agent must pass this internal quality checklist b
   - Test data can be independently set up and cleaned up.
 - [ ] **If `Automation Ready = No`:** Mandatory explicit explanation in the `Automation Blocker` column.
 
-## 7. Dynamic Risk-Based Coverage (RBC)
-- [ ] **Scaled by Complexity Tier:** Simple (Tier S: 5-8 cases), Standard (Tier M: 10-18 cases), Complex (Tier L: 18-30+ cases) per `references/risk-based-coverage-matrix.md`. Prohibits padding with useless tests.
+## 7. Coverage-First & Risk-Tiered ISTQB Techniques (Option C)
+- [ ] **Zero Fixed Count Quotas:** Volume scales organically from verified requirements, AST branches, and gaps — never padded and never artificially truncated.
+- [ ] **ISTQB Techniques Applied by Tier:** Tier S applies EP + BVA; Tier M adds State Transition + Negative Validation; Tier L adds Decision Table + Concurrency/RBAC per `references/risk-based-coverage-matrix.md`.
+- [ ] **Soft Reviewability Guardrail:** Suites exceeding ~40 cases are grouped cleanly by sub-flow (or flagged for sub-module split) without dropping valid coverage.
 - [ ] **Strict Separation of Severity vs. Priority:** Severity reflects defect damage, not a quota.
 - [ ] **Risk Priority:** P0 (Critical path, security, data integrity) cases are thoroughly covered.
 

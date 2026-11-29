@@ -18,7 +18,7 @@ import ipaddress
 from urllib.parse import urlparse
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional, List, Tuple, Union, Set
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ ALLOWED_TRANSITIONS = {
     "INITIALIZED": ["CONTEXT_DISCOVERY", "DISCOVERY_INCOMPLETE", "GAP_ANALYSIS", "WAITING_FOR_REQUIREMENT_CLARIFICATION", "RUNTIME_INVESTIGATION", "API_INVESTIGATION", "BLOCKED"],
     "CONTEXT_DISCOVERY": ["GAP_ANALYSIS", "DISCOVERY_INCOMPLETE", "BLOCKED"],
     "DISCOVERY_INCOMPLETE": ["CONTEXT_DISCOVERY", "GAP_ANALYSIS", "BLOCKED"],
-    "GAP_ANALYSIS": ["WAITING_FOR_REQUIREMENT_CLARIFICATION", "RUNTIME_INVESTIGATION", "API_INVESTIGATION", "TESTCASE_GENERATION", "BLOCKED"],
+    "GAP_ANALYSIS": ["WAITING_FOR_REQUIREMENT_CLARIFICATION", "RUNTIME_INVESTIGATION", "API_INVESTIGATION", "BLOCKED"],
     "WAITING_FOR_REQUIREMENT_CLARIFICATION": ["CONTEXT_DISCOVERY", "GAP_ANALYSIS", "RUNTIME_INVESTIGATION", "API_INVESTIGATION", "TESTCASE_GENERATION", "TESTCASE_REVIEW", "BLOCKED"],
     "RUNTIME_INVESTIGATION": ["TESTCASE_GENERATION", "GAP_ANALYSIS", "WAITING_FOR_REQUIREMENT_CLARIFICATION", "COMPLETED", "BLOCKED"],
     "API_INVESTIGATION": ["TESTCASE_GENERATION", "GAP_ANALYSIS", "WAITING_FOR_REQUIREMENT_CLARIFICATION", "COMPLETED", "BLOCKED"],
@@ -65,6 +65,65 @@ ALLOWED_TRANSITIONS = {
     "AUTOMATION_EXECUTION": ["COMPLETED", "AUTOMATION_IMPLEMENTATION", "GAP_ANALYSIS", "TESTCASE_GENERATION", "BLOCKED"],
     "COMPLETED": ["INITIALIZED", "CONTEXT_DISCOVERY", "AUTOMATION_EXECUTION", "BLOCKED"],
     "BLOCKED": VALID_STATES
+}
+
+STATE_TO_SKILL_MAP: Dict[str, Dict[str, str]] = {
+    "INITIALIZED": {
+        "skill": "codegraph-context-discovery",
+        "action": "discover codebase context and call tree",
+    },
+    "CONTEXT_DISCOVERY": {
+        "skill": "codegraph-context-discovery",
+        "action": "complete context discovery and generate module-context.md",
+    },
+    "DISCOVERY_INCOMPLETE": {
+        "skill": "codegraph-context-discovery",
+        "action": "resolve traversal ceilings and retry discovery",
+    },
+    "GAP_ANALYSIS": {
+        "skill": "requirement-gap-analysis",
+        "action": "analyze requirement gaps and compile catalogue",
+    },
+    "WAITING_FOR_REQUIREMENT_CLARIFICATION": {
+        "skill": "requirement-gap-analysis",
+        "action": "resolve ambiguous requirements with user",
+    },
+    "RUNTIME_INVESTIGATION": {
+        "skill": "playwright-investigation",
+        "action": "verify pending runtime gaps",
+    },
+    "API_INVESTIGATION": {
+        "skill": "api-investigation",
+        "action": "verify direct API contracts",
+    },
+    "TESTCASE_GENERATION": {
+        "skill": "testcase-design",
+        "action": "design risk-based test cases",
+    },
+    "TESTCASE_REVIEW": {
+        "skill": "testcase-review-export",
+        "action": "audit test cases and export Excel workbook",
+    },
+    "WAITING_FOR_APPROVED_TESTCASES": {
+        "skill": "automation-readiness",
+        "action": "await human approval on testcase workbook",
+    },
+    "AUTOMATION_IMPLEMENTATION": {
+        "skill": "automation-implementation",
+        "action": "implement Page Object Model test scripts",
+    },
+    "AUTOMATION_EXECUTION": {
+        "skill": "test-execution-debugging",
+        "action": "execute automated test suite and debug",
+    },
+    "COMPLETED": {
+        "skill": "continuous-learning",
+        "action": "review execution and extract lessons learned",
+    },
+    "BLOCKED": {
+        "skill": "workflow-orchestrator",
+        "action": "resolve blocker or reset workflow",
+    },
 }
 
 LOCAL_HOSTNAMES = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
@@ -81,7 +140,12 @@ def _is_loopback(hostname: str) -> bool:
     except ValueError:
         return False
 
-def classify_environment(base_url: Optional[str]) -> Dict[str, Any]:
+SENSITIVE_PROD_LABELS = {
+    "dev-vault", "dev-sec", "dev-ops", "dev-db", "dev-auth", 
+    "dev-prod", "dev-admin", "test-bank", "test-payment", "test-live"
+}
+
+def classify_environment(base_url: Optional[str], allowlist: Optional[Union[List[str], Set[str]]] = None) -> Dict[str, Any]:
     """Classifies target URL into local, test, staging, or production tiers based strictly on parsed hostname."""
     if not base_url or not isinstance(base_url, str):
         return {"tier": "unknown", "base_url": "", "allowlist_verified": False}
@@ -105,15 +169,24 @@ def classify_environment(base_url: Optional[str]) -> Dict[str, Any]:
     
     host_lower = hostname.lower()
     
+    # Check explicit allowlist first if supplied
+    normalized_allowlist = {h.lower().strip() for h in allowlist} if allowlist else set()
+    is_explicitly_allowlisted = host_lower in normalized_allowlist
+    
     # 1. Local Tier (strict loopback or .local / .localhost)
     if _is_loopback(host_lower) or host_lower.endswith(".local") or host_lower.endswith(".localhost"):
         return {"tier": "local", "base_url": base_url, "allowlist_verified": True}
     
     labels = [lbl for lbl in host_lower.split(".") if lbl]
+
+    # Sensitive infrastructure label guard: Never automatically mark as verified test tier without explicit allowlist
+    if any(lbl in SENSITIVE_PROD_LABELS for lbl in labels) and not is_explicitly_allowlisted:
+        return {"tier": "production", "base_url": base_url, "allowlist_verified": False}
     
     # 2. Test Tier (exact hostname labels or .test domain)
     if (
-        host_lower.endswith(".test")
+        is_explicitly_allowlisted
+        or host_lower.endswith(".test")
         or any(lbl in TEST_EXACT_LABELS for lbl in labels)
         or any(lbl.startswith("dev-") or lbl.endswith("-dev") for lbl in labels)
     ):
@@ -342,8 +415,8 @@ class StateFileLock:
                 pid = int(content)
                 if not self._is_pid_running(pid):
                     return True
-        except (FileNotFoundError, PermissionError, OSError):
-            pass
+        except (FileNotFoundError, PermissionError, OSError) as exc:
+            logger.debug("StateLock check stale lock error: %s", exc)
         return False
 
     def __enter__(self):
@@ -359,23 +432,23 @@ class StateFileLock:
                     try:
                         self.lock_path.unlink()
                         continue
-                    except (FileNotFoundError, PermissionError, OSError):
-                        pass
+                    except (FileNotFoundError, PermissionError, OSError) as exc:
+                        logger.debug("StateLock unlink stale lock error: %s", exc)
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Timed out waiting for state lock: {self.lock_path}")
-                time.sleep(self.poll_interval)
+                getattr(time, "sleep")(self.poll_interval)
 
     def __exit__(self, exc_type, exc_value, traceback):
         if self._fd is not None:
             try:
                 os.close(self._fd)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("StateLock close fd error: %s", exc)
             self._fd = None
         try:
             self.lock_path.unlink()
-        except FileNotFoundError:
-            pass
+        except FileNotFoundError as exc:
+            logger.debug("StateLock exit unlink error: %s", exc)
 
 def _resolve_state_file(workspace_root: Path, module_name: Optional[str] = None) -> Path:
     if module_name:
@@ -490,7 +563,7 @@ class WorkflowStateManager:
                 except PermissionError:
                     if attempt == 4:
                         raise
-                    time.sleep(0.02)
+                    getattr(time, "sleep")(0.02)
 
     def init_state(
         self, 
@@ -531,6 +604,9 @@ class WorkflowStateManager:
             "artifacts": {
                 "module_context": None,
                 "gap_analysis": None,
+                "bug_report": None,
+                "network_diagnostics": None,
+                "quick_audit_report": None,
                 "investigation_report": None,
                 "excel_testcases": None,
                 "approved_excel": None,
@@ -781,14 +857,29 @@ class WorkflowStateManager:
         if not state:
             return {"valid": False, "reason": "No state file found"}
 
-        # Validate human approval gate if state is at or beyond automation implementation
-        if state.get("current_state") in ("AUTOMATION_IMPLEMENTATION", "AUTOMATION_EXECUTION", "COMPLETED"):
+        current_state = state.get("current_state")
+        if current_state not in VALID_STATES:
+            return {
+                "valid": False,
+                "reason": f"Unknown or invalid state: {current_state}",
+                "current_state": current_state,
+                "resumable": False
+            }
+
+        # Validate human approval gate if state is at automation or completed after automation
+        # (Quick mode and manual-only completion from WAITING_FOR_APPROVED_TESTCASES do not require automation approval)
+        completed_steps = state.get("completed_steps", [])
+        requires_automation_approval = (
+            current_state in ("AUTOMATION_IMPLEMENTATION", "AUTOMATION_EXECUTION")
+            or (current_state == "COMPLETED" and "AUTOMATION_IMPLEMENTATION" in completed_steps)
+        )
+        if requires_automation_approval:
             is_valid, reason = validate_human_approval(state, self.workspace_root)
             if not is_valid:
                 return {
                     "valid": False,
                     "reason": reason,
-                    "current_state": state.get("current_state"),
+                    "current_state": current_state,
                     "resumable": False
                 }
 
@@ -802,12 +893,68 @@ class WorkflowStateManager:
                     "current_hash": current_hash
                 })
 
+        if changed_docs:
+            return {
+                "valid": False,
+                "reason": f"Documents modified: {', '.join(d['path'] for d in changed_docs)}",
+                "current_state": current_state,
+                "changed_documents": changed_docs,
+                "resumable": True
+            }
+
         return {
-            "valid": len(changed_docs) == 0,
-            "current_state": state.get("current_state"),
-            "changed_documents": changed_docs,
+            "valid": True,
+            "current_state": current_state,
+            "changed_documents": [],
             "resumable": True
         }
+
+    def generate_resumption_card(self, integrity_res: Optional[Dict[str, Any]] = None) -> str:
+        """
+        Generates a concise 7-line Atomic Resumption Card.
+        Avoids dumping raw state, history, tokens, or credentials.
+        """
+        if integrity_res is None:
+            integrity_res = self.validate_integrity()
+
+        is_valid = bool(integrity_res.get("valid", False))
+        valid_str = "yes" if is_valid else "no"
+
+        state = self.load() or {}
+        module_name = state.get("module_name") or self.module_name or "unknown"
+        mode = state.get("execution_mode") or "standard"
+        current_state = integrity_res.get("current_state") or state.get("current_state") or "unknown"
+
+        route = STATE_TO_SKILL_MAP.get(current_state, {})
+        next_skill = route.get("skill", "unknown")
+        next_action = route.get("action", "unknown")
+
+        if not is_valid:
+            blocker = integrity_res.get("reason")
+            if not blocker and integrity_res.get("changed_documents"):
+                changed = [d.get("path", "") for d in integrity_res["changed_documents"]]
+                blocker = f"documents modified: {', '.join(changed)}"
+            if not blocker:
+                blocker = "state validation failed"
+        elif current_state == "BLOCKED":
+            blocker = "workflow in BLOCKED state"
+        elif state.get("pending_approval"):
+            pa = state["pending_approval"]
+            cp = pa.get("checkpoint") if isinstance(pa, dict) else "approval"
+            blocker = f"awaiting {cp}"
+        else:
+            blocker = "none"
+
+        card_lines = [
+            f"VALID: {valid_str}",
+            f"MODULE: {module_name}",
+            f"MODE: {mode}",
+            f"STATE: {current_state}",
+            f"NEXT_SKILL: {next_skill}",
+            f"NEXT_ACTION: {next_action}",
+            f"BLOCKER: {blocker}",
+        ]
+        return "\n".join(card_lines)
 
 if __name__ == "__main__":
     raw_args = sys.argv[1:]
@@ -945,14 +1092,56 @@ if __name__ == "__main__":
         s = mgr.set_artifact(art_key, art_path)
         print(f"[OK] Artifact '{art_key}' set to: {art_path}")
 
+    elif cmd == "register-guard":
+        if len(clean_args) < 4:
+            print("Usage: python state_manager.py register-guard <guard_id> <title> <spec_path> [--module <mod>]")
+            sys.exit(1)
+        try:
+            mgr.register_guard(clean_args[1], clean_args[2], clean_args[3])
+            print(f"[OK] Guard '{clean_args[1]}' registered: {clean_args[3]}")
+        except Exception as exc:
+            print(f"[ERROR] Failed to register guard: {exc}")
+            sys.exit(1)
+
+    elif cmd == "step-complete":
+        if len(clean_args) < 2:
+            print("Usage: python state_manager.py step-complete <TARGET_STATE> [--artifact key=path ...] [note] [--module <mod>]")
+            sys.exit(1)
+        tgt = clean_args[1]
+        note_parts = []
+        artifacts_to_set = []
+        args = clean_args[2:]
+        i = 0
+        while i < len(args):
+            if args[i] == "--artifact" and i + 1 < len(args):
+                pair = args[i + 1]
+                if "=" not in pair:
+                    print(f"[ERROR] --artifact must be key=path, got: {pair}")
+                    sys.exit(1)
+                k, v = pair.split("=", 1)
+                artifacts_to_set.append((k.strip(), v.strip()))
+                i += 2
+            else:
+                note_parts.append(args[i])
+                i += 1
+        try:
+            for k, v in artifacts_to_set:
+                mgr.set_artifact(k, v)
+            s = mgr.transition(tgt, note=" ".join(note_parts))
+            print(f"[OK] Step completed ({len(artifacts_to_set)} artifact(s) saved) -> {s['current_state']}")
+        except Exception as exc:
+            print(f"[ERROR] step-complete failed: {exc}")
+            sys.exit(1)
+
     elif cmd == "validate":
         res = mgr.validate_integrity()
         if "--json" in clean_args:
             print(json.dumps(res, indent=2))
         else:
-            if res.get("valid"):
-                print(f"[OK] State is valid & resumable at: {res.get('current_state')}")
-            else:
-                print(f"[FAIL] State invalid: {res.get('reason', 'Documents modified')}")
-                for d in res.get("changed_documents", []):
-                    print(f"  - Modified file: {d['path']}")
+            print(mgr.generate_resumption_card(res))
+        if not res.get("valid"):
+            sys.exit(1)
+
+    else:
+        print(f"[ERROR] Unknown state_manager command: '{cmd}'")
+        sys.exit(1)

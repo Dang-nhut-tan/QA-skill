@@ -176,6 +176,7 @@ class TestQualityGateRegression(unittest.TestCase):
             mgr.init_state("ModuleAuth", {"root": tmpdir})
             mgr.transition("CONTEXT_DISCOVERY")
             mgr.transition("GAP_ANALYSIS")
+            mgr.transition("RUNTIME_INVESTIGATION")
             mgr.transition("TESTCASE_GENERATION")
             mgr.transition("TESTCASE_REVIEW")
             mgr.transition("WAITING_FOR_APPROVED_TESTCASES", metadata={"artifacts": {"approved_excel": "test.xlsx"}})

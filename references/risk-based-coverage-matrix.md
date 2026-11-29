@@ -2,20 +2,20 @@
 ## Test Suite Scaling Framework Based on Complexity Tiers & Business Risk
 
 > **Architectural Objective:**  
-> Eliminate rigid, arbitrary quotas (e.g. forcing 15 or 20 cases on every module).  
-> Replace with a **Dynamic Risk-Based Coverage (RBC) Model**: Test suite volume and composition are determined dynamically by **Module Complexity Tier**, **Risk Score (Impact x Likelihood)**, and **Inherent Defect Severity**.
+> Eliminate all fixed test count quotas (no forced `5-8`, `10-18`, or `18-30` caps).  
+> Use a **Coverage-First, Risk-Tiered ISTQB Model (Option C)**: Test suite volume scales organically from verified requirements, code branches, and confirmed gaps, while **Module Complexity Tiers (Tier S / M / L)** determine **which ISTQB test design techniques are activated**.
 
 ---
 
-## 1. MODULE COMPLEXITY TIERS
+## 1. MODULE COMPLEXITY TIERS & ISTQB TECHNIQUE ACTIVATION
 
-Test suite scale is calibrated against codebase architectural complexity (number of routes, database entities, external dependencies) and business/security criticality:
+Test design depth is calibrated against codebase architectural complexity (number of routes, database entities, external dependencies) and business/security criticality:
 
-| Module Complexity Tier | Structural & Business Characteristics | Recommended Test Case Volume | Inherent Severity Allocation Guideline |
-| :--- | :--- | :---: | :--- |
-| **Tier S — Simple** *(Cosmetic / 1-Step Form / Lookup)* | Static displays, simple password reset, basic profile edit, 1-step contact forms, read-only directory lookup. | **5 - 8 Test Cases** | • Critical: 2 - 3 cases (Happy path, crash, empty submit)<br>• Major: 2 - 4 cases (Validation, format error)<br>• Minor: 1 - 2 cases (UI, placeholder) |
-| **Tier M — Standard** *(Standard Functional Module)* | Multi-step Checkout, Profile & Security settings, Search & filtering, Resource booking, Rate-limiting forms. | **10 - 18 Test Cases** | • Critical: 5 - 8 cases (Core path, lockout, double click, RBAC)<br>• Major: 4 - 7 cases (Time calculation, overlap, validation)<br>• Minor: 2 - 3 cases |
-| **Tier L — Complex / Core** *(Financial / Security / Data Engine)* | Payment gateways, Billing & invoice engines, Multi-tier hierarchical approvals, Session security, Distributed database sync. | **18 - 30+ Test Cases** | • Critical: 10 - 16 cases (Financial loss, balance discrepancy, race condition, auth bypass, webhook retry)<br>• Major: 7 - 12 cases (Calculation formulas, status transitions)<br>• Minor: 2 - 4 cases |
+| Module Complexity Tier | Structural & Business Characteristics | Mandatory ISTQB Techniques Activated | Focus Areas & Soft Reviewability Guardrail |
+| :--- | :--- | :--- | :--- |
+| **Tier S — Simple** *(Cosmetic / 1-Step Form / Lookup)* | Static displays, simple password reset, basic profile edit, 1-step contact forms, read-only directory lookup. | • Happy Path<br>• **Equivalence Partitioning (EP)** *(Valid / Invalid)*<br>• **Boundary Value Analysis (BVA)** *(`min-1`, `min`, `max`, `max+1`)* | Zero fixed count quota. Strictly prohibit padding with trivial cases. |
+| **Tier M — Standard** *(Standard Functional Module)* | Multi-step Checkout/Campaign forms, Profile & Security settings, Search & filtering, Resource booking, File upload, Rate-limiting. | • All Tier S techniques<br>• **State Transition Testing** *(Valid & Invalid transitions, reload/back)*<br>• **Error Guessing / Negative Validation** *(File size/MIME, invalid chars, throttling)* | Zero fixed count quota. Cover every real form constraint and state transition without truncating BVA/EP. |
+| **Tier L — Complex / Core** *(Financial / Security / Multi-Role Engine)* | Payment gateways, Billing & invoice engines, Multi-tier approvals, Role/Consent workflows, Session security, Distributed sync. | • All Tier M techniques<br>• **Decision Table Testing** *(Role × State × Business Rule matrix)*<br>• **Concurrency / Race Condition & RBAC Security Boundaries** | Zero fixed count quota. **Soft Guardrail:** If a module exceeds **~40 test cases**, group by sub-flow or suggest splitting into sub-modules at Human Gate 2 — never delete valid risk coverage. |
 
 ---
 
@@ -55,8 +55,8 @@ $$\text{Risk Score} = \text{Impact (1-3)} \times \text{Likelihood (1-3)}$$
 
 ## 4. AGENT DECISION WORKFLOW
 
-1. **Step 1 (Tier Identification):** Analyze CodeGraph AST metrics (file count, endpoint count, database models) to classify the target module into Tier S, Tier M, or Tier L.
-2. **Step 2 (Risk Enumeration):** Identify concrete threats (Security, Data Integrity, Concurrency, Throttling, Happy Path).
-3. **Step 3 (Targeted Test Suite Design):**
-   * If a Tier S module requires only 6 tests $\rightarrow$ generate exactly 6 high-value tests. **Padding with useless trivial tests is strictly prohibited**.
-   * If a Tier L module has 24 high-risk branches $\rightarrow$ design all 24 comprehensive tests without artificial quota constraints.
+1. **Step 1 (Tier Identification):** Analyze CodeGraph AST metrics (file count, endpoint count, database models, role/state complexity) to classify the target module into Tier S, Tier M, or Tier L.
+2. **Step 2 (ISTQB Technique Activation):** Enable the mandatory ISTQB techniques for the identified tier (EP & BVA for Tier S+; State Transition & Error Guessing for Tier M+; Decision Table & Concurrency/RBAC for Tier L).
+3. **Step 3 (Coverage-First Design Without Artificial Quotas):**
+   * Derive exact test cases from verified requirements, AST branches, and confirmed gaps — never pad trivial cases and never truncate legitimate BVA/EP/Decision Table cases to fit an arbitrary number.
+   * If total volume exceeds **~40 test cases**, group by sub-flow or recommend sub-module splitting for readability while preserving 100% coverage and zero duplication.
