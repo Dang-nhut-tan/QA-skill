@@ -489,23 +489,41 @@ def load_telemetry_entries(log_path: Optional[Union[str, Path]] = None) -> Tuple
                 })
                 continue
 
+            if not isinstance(record, dict):
+                corrupted_lines.append({
+                    "line_number": idx,
+                    "raw": stripped,
+                    "error": f"Schema validation failed: expected JSON object, got {type(record).__name__}"
+                })
+                continue
+
             # Support legacy format migration if needed
             if "source" not in record and "usage_metadata" in record:
-                u = record.get("usage_metadata", {})
-                record = {
-                    "source": "REAL",
-                    "workload_id": record.get("step_name", "legacy_step"),
-                    "run_id": record.get("session_id", f"run_{idx}"),
-                    "visual_tokens": 0,
-                    "ast_context_tokens": 0,
-                    "runtime_session_input_tokens": int(u.get("prompt_token_count", 0)),
-                    "runtime_session_output_tokens": int(u.get("candidates_token_count", 0)),
-                    "tool_call_count": 1,
-                    "retry_count": 0,
-                    "wall_time_ms": 0.0,
-                    "timestamp": record.get("timestamp", datetime.now().isoformat()),
-                    "metadata": record.get("metadata", {})
-                }
+                try:
+                    u = record.get("usage_metadata") or {}
+                    if not isinstance(u, dict):
+                        raise TypeError("usage_metadata must be a JSON object")
+                    record = {
+                        "source": "REAL",
+                        "workload_id": record.get("step_name", "legacy_step"),
+                        "run_id": record.get("session_id", f"run_{idx}"),
+                        "visual_tokens": 0,
+                        "ast_context_tokens": 0,
+                        "runtime_session_input_tokens": int(u.get("prompt_token_count", 0)),
+                        "runtime_session_output_tokens": int(u.get("candidates_token_count", 0)),
+                        "tool_call_count": 1,
+                        "retry_count": 0,
+                        "wall_time_ms": 0.0,
+                        "timestamp": record.get("timestamp", datetime.now().isoformat()),
+                        "metadata": record.get("metadata", {})
+                    }
+                except (TypeError, ValueError, AttributeError) as exc:
+                    corrupted_lines.append({
+                        "line_number": idx,
+                        "raw": stripped,
+                        "error": f"Legacy telemetry migration failed: {exc}"
+                    })
+                    continue
 
             is_valid, err_msg = validate_telemetry_entry(record)
             if not is_valid:

@@ -953,7 +953,17 @@ class MethodDiscoveryEngine:
         Retrieves a continuation or targeted code slice by line range.
         Allows requesting the next segment of a truncated snippet.
         """
-        full_p = self.repo_path / file_path
+        repo_root = self.repo_path.resolve()
+        full_p = (repo_root / file_path).resolve()
+        if not full_p.is_relative_to(repo_root):
+            return {
+                "snippet": "",
+                "truncated": False,
+                "original_line_count": 0,
+                "returned_line_count": 0,
+                "continuation_hint": None,
+                "error": f"Security Error: Path traversal outside repository blocked: {file_path}"
+            }
         if not full_p.exists():
             return {
                 "snippet": "",

@@ -30,6 +30,8 @@ description: >-
      `npx playwright test <spec-file> --reporter=list`.
 2. **Execute Initial Run & Collect Logs:**
    * Run the test suite and capture stdout, stderr, and test traces.
+   * For flaky-test verification (ensuring stability without retry masking), run:
+     `npx playwright test <spec_file> --project=chromium-desktop --retries=0 --repeat-each=3`
    * Parse passed, failed, and skipped counts.
 3. **Failure Root-Cause Classification:**
    * If any test fails, classify the cause into one of:

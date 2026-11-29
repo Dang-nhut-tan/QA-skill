@@ -97,7 +97,23 @@ Step 7: test-execution-debugging ───> Chạy Playwright CLI, tự sửa l�
 
 ---
 
-## 🚀 5. Bắt Đầu Nhanh (3 Bước)
+## 📊 5. Hiệu Suất & Đo Lường Tiết Kiệm Token (`scripts/token_benchmark.py`)
+
+Đo trực tiếp bằng `python scripts/token_benchmark.py tests/fixtures/golden-sample-project` và đối chiếu `git show` trên kho mã nguồn *(ước lượng chuẩn hóa `~4 chars/token`; tiếng Việt có mật độ token thực tế cao hơn 1.2×–1.4× trên SentencePiece)*:
+
+| Hạng mục đo | Trước tối ưu (Baseline) | Sau tối ưu (Optimized) | Mức giảm | Loại dữ liệu |
+| :--- | :---: | :---: | :---: | :---: |
+| **Skill nặng nhất (`playwright-investigation`)** | 5,084t *(đỉnh 6,282t)* | **1,926t** | **-62.1%** *(-69.3%)* | `ESTIMATED` (Repo thật) |
+| **Tổng tài liệu Markdown (`skills/` + `references/` + root)** | 55,898t *(24 files)* | **51,415t** *(27 files)* | **-4,483t** | `ESTIMATED` (Repo thật) |
+| **Nạp ngữ cảnh AST (`CodeGraph` vs đọc full file)** | 44t | **17t** | **-61.4%** | `ESTIMATED` (Fixture) |
+| **Lưu ảnh bằng chứng UI (3 ảnh: Base64 vs `evidence/`)** | 9,600t | **54t** | **-99.4%** | `ESTIMATED` (Isolated) |
+| **Phiên chạy workload `checkout` (Input / Tool Calls / Time)** | 38,450t · 8.5 calls · 14.5s | **12,525t · 4.0 calls · 5.88s** | **-67.43%** | `BENCHMARK` (N=2 runs) |
+
+*Cơ chế tiết kiệm runtime bổ sung:* tra schema bằng `export_testcases.py --schema` (tránh đọc 594 dòng script ~6,810t), gộp lệnh trạng thái `state_manager.py step-complete`, và nén stdout qua `--compact`.
+
+---
+
+## 🚀 6. Bắt Đầu Nhanh (3 Bước)
 
 ### Bước 1: Cài đặt công cụ nền tảng (Chỉ chạy 1 lần)
 ```powershell

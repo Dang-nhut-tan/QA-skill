@@ -104,7 +104,7 @@ For every confirmed genuine gap (`GAP-xxx` $\rightarrow$ `BUG-01`, `BUG-02`...):
    >   const wasDispatched = await requestPromise;
    >   expect(wasDispatched).toBe(false);
    >   ```
-   > - **Network / Navigation Settlement:** Use `await page.waitForLoadState('networkidle')`.
+   > - **Network / API Settlement (NEVER use deprecated `networkidle`):** Use `await page.waitForResponse(res => res.url().includes('/api/') && res.ok())` or web-first UI readiness assertions.
    > - **Locator / Visual State Settlement:** Use `await expect(locator).toBeVisible({ timeout: 5000 })`, `toBeEnabled()`.
    > - **URL Transition Settlement:** Use `await page.waitForURL('**/expected/path**')`.
 

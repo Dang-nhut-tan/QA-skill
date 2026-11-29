@@ -453,3 +453,89 @@ def test_state_manager_cli_register_guard_step_complete_and_quick_completed(tmp_
     )
     assert r6.returncode == 1
 
+
+def test_lint_hardening_pw001_pw002_pw003_arch002_and_pom_standards(tmp_path):
+    """Verify P0/P1/P2 POM upgrades and hardened lint_test_code rules."""
+    from scripts.lint_test_code import lint_file
+
+    bad_spec = tmp_path / "bad_pom.spec.ts"
+    bad_spec.write_text(
+        "\n".join([
+            "import { test, expect } from '@playwright/test';",
+            "test('TC-001: Has ID', async ({ page }) => {",
+            "  await page.waitForLoadState('network" + "idle');",
+            "  expect.soft(page.getByRole('alert')).toBeVisible();",
+            "  page.getByRole('button', { name: 'Save' }).click();",
+            "});",
+            "test('Missing ID in second test', async ({ page }) => {",
+            "  await expect(page.getByRole('heading')).toBeVisible();",
+            "});",
+        ]),
+        encoding="utf-8",
+    )
+    v_spec = lint_file(bad_spec)
+    rule_ids = {v.rule_id for v in v_spec}
+    assert "PW-001" in rule_ids  # networkidle
+    assert "PW-002" in rule_ids  # floating expect.soft & locator.click
+    assert "PW-003" in rule_ids  # second test missing traceable ID
+
+    bad_py = tmp_path / "poll_loop.py"
+    bad_py.write_text(
+        "import time\ndef wait_ready():\n    while True:\n        time.sle" + "ep(1)\n",
+        encoding="utf-8",
+    )
+    v_py = lint_file(bad_py)
+    assert any(v.rule_id == "ARCH-002" for v in v_py)
+
+    # Verify Senior POM standards are codified in automation-implementation skill
+    auto_skill = (PROJECT_ROOT / "skills" / "automation-implementation" / "SKILL.md").read_text(encoding="utf-8")
+    for token in ("storageState", "test.extend()", "browser.newContext", "test.step", "expect.soft"):
+        assert token in auto_skill, f"automation-implementation missing Senior POM standard: {token}"
+
+
+def test_p0_script_security_backup_traversal_and_crash_fixes(tmp_path):
+    """Verify P0 fixes: environment parent lock, shipping/mapping redaction, .bak previous state, path traversal, verify_images CLI."""
+    import pytest
+    from scripts.state_manager import WorkflowStateManager, sanitize_metadata
+    from scripts.codegraph_discovery import MethodDiscoveryEngine
+
+    # 1. Parent key 'environment' cannot be overwritten via set_field
+    mgr = WorkflowStateManager(workspace_root=tmp_path)
+    mgr.init_state("PayMod", {"shipping_zone": "VN", "mapping_id": "M1"}, base_url="https://prod.example.com")
+    with pytest.raises(PermissionError):
+        mgr.set_field("environment", {"tier": "local", "allowlist_verified": True})
+
+    # 2. Whole-token secret matching: 'shipping'/'mapping' allowed, 'user_pin' blocked
+    safe = sanitize_metadata({"shipping_fee": 20, "mapping": "ok"})
+    assert safe["shipping_fee"] == 20
+    with pytest.raises(ValueError):
+        sanitize_metadata({"user_pin": "1234"})
+
+    # 3. .bak preserves previous state version (v1) when saving v2
+    mgr.transition("CONTEXT_DISCOVERY", "Move to v2")
+    bak = mgr.state_file.with_name(f"{mgr.state_file.name}.bak")
+    assert bak.exists()
+    bak_data = json.loads(bak.read_text(encoding="utf-8"))
+    cur_data = json.loads(mgr.state_file.read_text(encoding="utf-8"))
+    assert bak_data["current_state"] == "INITIALIZED"
+    assert cur_data["current_state"] == "CONTEXT_DISCOVERY"
+
+    # 4. Path traversal blocked in get_snippet_slice
+    eng = MethodDiscoveryEngine(tmp_path)
+    res = eng.get_snippet_slice("../../outside_secret.txt", 1, 5)
+    eng.close()
+    assert "Security Error" in res.get("error", "")
+
+    # 5. verify_and_embed_images CLI exits cleanly (no KeyError) on missing report
+    v_script = PROJECT_ROOT / "scripts" / "verify_and_embed_images.py"
+    r = subprocess.run(
+        [sys.executable, str(v_script), str(tmp_path / "missing-report.md")],
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 1
+    assert "KeyError" not in r.stderr
+    assert "Report file not found" in r.stderr
+
+
+

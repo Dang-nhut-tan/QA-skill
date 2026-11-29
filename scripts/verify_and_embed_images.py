@@ -82,8 +82,7 @@ def verify_and_fix_report_images(
                         "file_path": str(actual_file),
                         "size_bytes": actual_file.stat().st_size
                     })
-                    posix_abs = actual_file.as_posix()
-                    file_uri = f"file:///{posix_abs}" if not posix_abs.startswith("/") else f"file://{posix_abs}"
+                    file_uri = actual_file.as_uri()
                     
                     if is_table_row:
                         # Inline link inside table cell to prevent breaking markdown table layout
@@ -133,8 +132,12 @@ if __name__ == "__main__":
     res = verify_and_fix_report_images(rep_p, root_p, auto_fix_links=not args.no_fix)
     
     if not res["success"]:
-        print(f"[FAIL] Missing {len(res['missing_images'])} physical screenshot files in {rep_p.name}:", file=sys.stderr)
-        for m in res["missing_images"]:
+        if res.get("error"):
+            print(f"[FAIL] {res['error']}", file=sys.stderr)
+            sys.exit(1)
+        missing_imgs = res.get("missing_images", [])
+        print(f"[FAIL] Missing {len(missing_imgs)} physical screenshot files in {rep_p.name}:", file=sys.stderr)
+        for m in missing_imgs:
             print(f"  - Dòng {m['line']}: '{m['referenced_path']}' -> Không tìm thấy tệp trên ổ đĩa!", file=sys.stderr)
         sys.exit(1)
     else:

@@ -100,7 +100,7 @@ def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
                 "test_execution_report",
             ]
         )
-        if not has_evidence and not test_runs and "INITIALIZED" in completed_steps:
+        if not has_evidence and not test_runs:
             violations.append(LintViolation(
                 1,
                 "NO_FALSE_PASS_VIOLATION",
@@ -159,7 +159,7 @@ def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
                         has_approval = True
                         break
                     note_lower = entry.get("note", "").lower()
-                    negations = ["without", "bypass", "no ", "rejected", "denied", "skip", "override"]
+                    negations = ["without", "bypass", "no ", "not ", "unapproved", "pending", "rejected", "denied", "skip", "override"]
                     if ("approved" in note_lower or "approval" in note_lower) and not any(neg in note_lower for neg in negations):
                         has_approval = True
                         break
@@ -350,8 +350,20 @@ def main() -> int:
     targets: List[Path] = []
     if args.staged:
         targets.extend(get_git_files("staged"))
+        if not targets:
+            if args.json:
+                print(json.dumps({"status": "PASS", "total_files": 0, "block_count": 0, "warning_count": 0, "results": {}}))
+            else:
+                print("[SUCCESS] Quality Gate APPROVED: 0 staged files to audit.")
+            return 0
     elif args.git_diff:
         targets.extend(get_git_files("diff"))
+        if not targets:
+            if args.json:
+                print(json.dumps({"status": "PASS", "total_files": 0, "block_count": 0, "warning_count": 0, "results": {}}))
+            else:
+                print("[SUCCESS] Quality Gate APPROVED: 0 changed files to audit.")
+            return 0
     elif args.targets:
         targets.extend([Path(t).resolve() for t in args.targets])
 

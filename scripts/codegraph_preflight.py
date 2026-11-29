@@ -325,7 +325,13 @@ class CodeGraphPreflight:
         return self._finalize()
 
     def _finalize(self) -> Dict[str, Any]:
-        if self.results["cli_available"] and self.results["repo_valid"] and self.results["db_initialized"] and self.results["db_healthy"]:
+        if (
+            self.results["cli_available"]
+            and self.results["repo_valid"]
+            and self.results["db_initialized"]
+            and self.results["db_healthy"]
+            and self.results["index_freshness"]
+        ):
             self.results["status"] = "READY"
         else:
             self.results["status"] = "BLOCKED"
@@ -374,4 +380,4 @@ if __name__ == "__main__":
         print(json.dumps(res, indent=2, ensure_ascii=False))
     else:
         print(pf.format_report())
-        sys.exit(0 if res["status"] == "READY" else 1)
+    sys.exit(0 if res["status"] == "READY" else 1)
