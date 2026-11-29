@@ -453,3 +453,45 @@ def test_state_manager_cli_register_guard_step_complete_and_quick_completed(tmp_
     )
     assert r6.returncode == 1
 
+
+def test_lint_hardening_pw001_pw002_pw003_arch002_and_pom_standards(tmp_path):
+    """Verify P0/P1/P2 POM upgrades and hardened lint_test_code rules."""
+    from scripts.lint_test_code import lint_file
+
+    bad_spec = tmp_path / "bad_pom.spec.ts"
+    bad_spec.write_text(
+        """
+import { test, expect } from '@playwright/test';
+
+test('TC-001: Has ID', async ({ page }) => {
+  await page.waitForLoadState('networkidle');
+  expect.soft(page.getByRole('alert')).toBeVisible();
+  page.getByRole('button', { name: 'Save' }).click();
+});
+
+test('Missing ID in second test', async ({ page }) => {
+  await expect(page.getByRole('heading')).toBeVisible();
+});
+""",
+        encoding="utf-8",
+    )
+    v_spec = lint_file(bad_spec)
+    rule_ids = {v.rule_id for v in v_spec}
+    assert "PW-001" in rule_ids  # networkidle
+    assert "PW-002" in rule_ids  # floating expect.soft & locator.click
+    assert "PW-003" in rule_ids  # second test missing traceable ID
+
+    bad_py = tmp_path / "poll_loop.py"
+    bad_py.write_text(
+        "import time\ndef wait_ready():\n    while True:\n        time.sleep(1)\n",
+        encoding="utf-8",
+    )
+    v_py = lint_file(bad_py)
+    assert any(v.rule_id == "ARCH-002" for v in v_py)
+
+    # Verify Senior POM standards are codified in automation-implementation skill
+    auto_skill = (PROJECT_ROOT / "skills" / "automation-implementation" / "SKILL.md").read_text(encoding="utf-8")
+    for token in ("storageState", "test.extend()", "browser.newContext", "test.step", "expect.soft"):
+        assert token in auto_skill, f"automation-implementation missing Senior POM standard: {token}"
+
+

@@ -74,7 +74,7 @@ description: >-
 ### Phase 6.3 — Implement Test Automation:
 
 #### 1. [CRITICAL_FORBIDDEN - ZERO TOLERANCE]
-Any AI agent implementing test automation MUST strictly adhere to the following 5 engineering constraints:
+Any AI agent implementing test automation MUST strictly adhere to the following 6 engineering constraints (C1–C6):
 1. **C1 (Anti-Over-Mocking Guard):** STRICTLY PROHIBIT 100% network mocking (`page.route`) across the entire test suite. MUST include at least 1-2 real backend mutation tests (real DB / API mutation) to verify that frontend, backend services, and persistence layers interact correctly.
 2. **C2 (Collision-Resistant Dynamic Isolation):** STRICTLY PROHIBIT hardcoding static entity/user identifiers (e.g., `'TEST_USER_STATIC'`, `'USER_01'`). MUST generate dynamic, collision-resistant identifiers for parallel execution:
    `const uniqueUserId = 'user_auto_' + Date.now() + '_' + (process.env.TEST_WORKER_INDEX || '0');`
@@ -85,49 +85,40 @@ Any AI agent implementing test automation MUST strictly adhere to the following 
    - Verify target environment tier before executing any real state mutation (`POST`, `PUT`, `DELETE`).
    - Automatically execute ONLY on allowlisted environments (`localhost`, `127.0.0.1`, `*.test`, `dev.*`, `staging.*`). If the target is **Production** or unverified, HALT and require explicit human confirmation.
    - All mutation test data MUST carry the prefix `[QA-TEST]` or `qa_<timestamp>_<uuid>` for traceability and safe purging.
-   - Mandatory teardown hook (`afterAll`) to delete or clean up created entities.
+   - Prefer **per-test `test.extend()` fixture `try/finally` auto-teardown** (safer than `afterAll` under `fullyParallel: true`) to delete or clean up created entities.
    - Prohibit unmasked token/credential logging; mask all authorization headers.
    - Concurrency bursts capped at a maximum of **5 concurrent requests**.
 
+#### 1.5. Senior Playwright POM & Authentication Architecture (MANDATORY)
+* **Auth State Reuse (`storageState`):** NEVER repeat UI login in every test. Use a Playwright `setup` project (`tests/setup/auth.setup.ts`) that authenticates once and saves role states to `playwright/.auth/<role>.json` (gitignored), wired via `dependencies: ['setup']`.
+* **Multi-Role RBAC Contexts:** For cross-role tests (e.g., Partner creates $\rightarrow$ Student accepts), open isolated contexts via `browser.newContext({ storageState: 'playwright/.auth/student.json' })` instead of logging out/in mid-test.
+* **Custom Fixtures (`test.extend()`):** Inject Page Objects (`BasePage` subclasses with `readonly Locator`) and API-seeded test entities with `try/finally` teardown via `tests/fixtures/index.ts` instead of manual `new Page(page)` in every spec.
+* **Component Objects & Action/Assertion Boundary:** Extract shared UI widgets (Header, Modal, Toast, Table) into `tests/components/`. Keep **actions & locators inside `pages/` / `components/`** and **`expect()` assertions inside `specs/`**.
+* **Readable Reports & Anti-Flake Assertions:** Map Excel `Test Steps` into `await test.step('...', async () => { ... })`, use `expect.soft()` for multi-field form checks, and use `expect.poll()` / `toPass()` for async eventual consistency (NEVER `waitForLoadState('networkidle')` or deprecated `waitForSelector`).
+
 #### 2. Contrastive Code Patterns (DO vs. DON'T)
 
-```javascript
-// ============================================================================
+```typescript
 // C1: Anti-Over-Mocking Guard (Real Mutation vs Network Mocking)
-// ============================================================================
-// ❌ WRONG (100% Mocking hides real DB and backend regressions):
-await page.route('**/api/orders/**', route => route.fulfill({ status: 200, json: { id: 101, status: 'created' } }));
-
-// ✅ CORRECT (Verify actual persistence and backend response for critical mutations):
+// ❌ WRONG:
+await page.route('**/api/orders/**', route => route.fulfill({ status: 200, json: { id: 101 } }));
+// ✅ CORRECT:
 const response = await request.post('/api/orders', { data: dynamicOrderPayload });
-await expect(response.status()).toBe(201);
+expect(response.status()).toBe(201);
 
-// ============================================================================
-// C2: Dynamic Data Isolation (Prevents race conditions in parallel CI runs)
-// ============================================================================
-// ❌ WRONG (Static identifier causes collision when run in parallel workers):
+// C2: Dynamic Data Isolation (Prevents parallel worker collisions)
+// ❌ WRONG:
 const testUsername = 'testuser_qa_static';
-
-// ✅ CORRECT (Unique, collision-resistant identifier per worker and timestamp):
+// ✅ CORRECT:
 const testUsername = `user_${Date.now()}_${process.env.TEST_WORKER_INDEX || '0'}`;
 
-// ============================================================================
-// C3: Selector Syntax Validity
-// ============================================================================
-// ❌ WRONG (Missing brackets causes selector parse failure or silent swallow):
+// Semantic Locators & Web-First Assertions (NEVER waitForSelector / networkidle / raw CSS)
+// ❌ WRONG:
 await page.waitForSelector('role="progressbar"');
-
-// ✅ CORRECT (Valid attribute selector syntax):
-await page.waitForSelector('[role="progressbar"]', { state: 'hidden', timeout: 5000 });
-
-// ============================================================================
-// C5: Zero Floating Promises (Web-First Assertions)
-// ============================================================================
-// ❌ WRONG (Missing await -> Promise is dropped -> Silent false positive):
-expect(page.locator('.alert-success')).toBeVisible();
-
-// ✅ CORRECT (Awaited web-first assertion):
-await expect(page.locator('.alert-success')).toBeVisible();
+expect(page.locator('.alert-success')).toBeVisible(); // floating promise + brittle CSS
+// ✅ CORRECT:
+await expect(page.getByRole('progressbar')).toBeHidden({ timeout: 5000 });
+await expect(page.getByRole('alert')).toBeVisible();
 ```
 
 #### 3. Review, Self-Correction & Mandatory AI Coding Quality Gate:
@@ -151,14 +142,16 @@ await expect(page.locator('.alert-success')).toBeVisible();
    * At the conclusion of the code generation output, the AI agent MUST output the following audit card:
      ```markdown
      ### Technical Self-Audit Verification Card
-     | # | Engineering Standard (C1-C5) | Status | Code Evidence / Verification Proof |
+     | # | Engineering Standard (C1-C6 & POM) | Status | Code Evidence / Verification Proof |
      |:--|:---|:---:|:---|
      | 1 | C1: Real Backend Mutation Test | PASS | Test ID: TC-XXX executes real mutation without route mocking |
      | 2 | C2: Dynamic Data Isolation | PASS | Line XX: Isolated via Date.now() / worker index |
      | 3 | C3: Multi-Viewport Matrix | PASS | Tested across Desktop (1920x1080) and Mobile viewports |
      | 4 | C4: State Concurrency Safe | PASS | StateFileLock with PID check & TTL recovery applied |
      | 5 | C5: 100% Awaited Assertions | PASS | Linter verified 0 floating promises |
-     | 6 | Quality Gate (17 Rules) | PASS | python scripts/quality_gate.py: 0 BLOCK violations |
+     | 6 | C6: Production Safety & Teardown | PASS | Allowlisted tier, `[QA-TEST]` prefix, fixture teardown |
+     | 7 | Senior POM & Auth Reuse | PASS | `storageState`, `test.extend()` DI, `test.step()`, 0 raw locators in spec |
+     | 8 | Quality Gate (17 Rules) | PASS | python scripts/quality_gate.py: 0 BLOCK violations |
      ```
 
 5. **Mandatory Pre-Delivery Smoke Execution Gate (Chạy thực tế trước khi bàn giao):**

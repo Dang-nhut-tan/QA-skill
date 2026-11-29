@@ -86,23 +86,30 @@ class LintViolation(tuple):
 
 
 # Regex Patterns for Code Analysis
-SLEEP_PATTERN = re.compile(r'\b(?:page\s*\.\s*waitForTimeout\s*\(|time\s*\.\s*sleep\s*\(|sleep\s*\(\s*\d+)', re.IGNORECASE)
+SLEEP_PATTERN = re.compile(
+    r'\b(?:(?:page|frame|popup)\s*\.\s*waitForTimeout\s*\(|time\s*\.\s*sleep\s*\(|sleep\s*\(\s*\d+|new\s+Promise\s*\([^)]*setTimeout|waitForLoadState\s*\(\s*[\'"]networkidle[\'"])',
+    re.IGNORECASE,
+)
 SECRET_PATTERN = re.compile(r'''\b(?:password|passwd|api_key|secret|token)\s*[:=]\s*['"][^'"]{4,}['"]''', re.IGNORECASE)
 ENV_VAR_PATTERN = re.compile(r'\b(?:process\s*\.\s*env\s*|os\s*\.\s*environ\b|env\s*\[)')
-TEST_ID_PATTERN = re.compile(r'\btest\s*\(\s*[\'"`]((?:TC|GAP|GUARD)-[A-Z0-9_-]+)')
-ASSERTION_PATTERN = re.compile(r'\b(?:expect\s*\(|assert\s+)')
+TEST_ID_PATTERN = re.compile(r'\btest(?:\s*\.\s*describe)?\s*\(\s*[\'"`]((?:TC|GAP|GUARD)-[A-Z0-9_-]+)')
+ASSERTION_PATTERN = re.compile(r'\b(?:expect(?:\s*\.\s*(?:soft|poll))?\s*\(|assert\s+)')
 
 # Group A: Playwright Patterns
 ASYNC_WEB_MATCHER_PATTERN = re.compile(
     r'\b(?:toBeVisible|toBeHidden|toBeEnabled|toBeDisabled|toBeChecked|toBeEditable|'
     r'toBeFocused|toBeEmpty|toHaveText|toContainText|toHaveAttribute|toHaveClass|'
     r'toHaveCount|toHaveCSS|toHaveId|toHaveJSProperty|toHaveValue|toHaveValues|'
-    r'toHaveTitle|toHaveURL)\s*\(',
+    r'toHaveTitle|toHaveURL|toPass|toBeOK|toBeAttached|toHaveScreenshot)\s*\(',
     re.IGNORECASE
 )
 ASYNC_PAGE_ACTION_PATTERN = re.compile(
-    r'\b(?:page|request)\s*\.\s*(?:goto|click|dblclick|fill|press|type|selectOption|check|uncheck|setInputFiles|waitForSelector|waitForURL|waitForLoadState)\s*\(',
+    r'(?:\b(?:page|request)\s*|\)\s*)\.\s*(?:goto|click|dblclick|fill|press|type|selectOption|check|uncheck|setInputFiles|waitForSelector|waitForURL|waitForLoadState)\s*\(',
     re.IGNORECASE
+)
+FORCE_CLICK_OR_WAIT_SELECTOR_PATTERN = re.compile(
+    r'\{\s*force\s*:\s*true\s*\}|\bpage\s*\.\s*waitForSelector\s*\(',
+    re.IGNORECASE,
 )
 FOCUSED_TEST_PATTERN = re.compile(
     r'\b(?:test|it|describe)\s*\.\s*only\s*\(',
@@ -285,8 +292,11 @@ def lint_file(file_path: Path) -> List[LintViolation]:
     lines = content.splitlines()
     has_test_block = False
     has_test_id = False
+    has_describe_id = False
+    untraced_test_lines: List[Tuple[int, str]] = []
     has_assertion = bool(ASSERTION_PATTERN.search(content))
     is_js_ts = file_path.suffix in [".js", ".mjs", ".ts", ".tsx"]
+    is_python = file_path.suffix == ".py"
 
     for idx, line in enumerate(lines, start=1):
         stripped = line.strip()
@@ -294,15 +304,15 @@ def lint_file(file_path: Path) -> List[LintViolation]:
         if stripped.startswith("//") or stripped.startswith("#") or stripped.startswith("/*") or stripped.startswith("*"):
             continue
 
-        # Rule PW-001: Zero Arbitrary Sleeps
+        # Rule PW-001: Zero Arbitrary Sleeps & Deprecated networkidle
         if SLEEP_PATTERN.search(line):
             violations.append(LintViolation(
                 idx,
                 "ZERO_SLEEP_VIOLATION",
-                f"Prohibited arbitrary sleep detected: '{stripped}'. Use web-first assertions or waitForUIStable instead.",
+                f"Prohibited arbitrary sleep or deprecated networkidle detected: '{stripped}'. Use web-first assertions or waitForResponse instead.",
                 severity="BLOCK",
                 rule_id="PW-001",
-                remediation="Replace arbitrary sleep with 'await expect(locator).toBeVisible()' or 'page.waitForLoadState('networkidle')'."
+                remediation="Replace arbitrary sleep / networkidle with 'await expect(locator).toBeVisible()' or 'await page.waitForResponse(...)'."
             ))
 
         # Rule SEC-001: Zero Hardcoded Secrets
@@ -321,10 +331,10 @@ def lint_file(file_path: Path) -> List[LintViolation]:
 
         # Rule PW-002: Zero Floating Promises (JS/TS)
         if is_js_ts:
-            # 1. Missing await before async assertions
-            if ("expect(" in line or "expect (" in line):
-                if ASYNC_WEB_MATCHER_PATTERN.search(line) or "locator(" in line or "getBy" in line:
-                    match = re.search(r'(?P<prefix>.*?)\bexpect\s*\(', line)
+            # 1. Missing await before async assertions (including expect.soft / expect.poll)
+            if re.search(r'\bexpect(?:\s*\.\s*(?:soft|poll))?\s*\(', line):
+                if ASYNC_WEB_MATCHER_PATTERN.search(line) or "locator(" in line or "getBy" in line or "expect.poll" in line:
+                    match = re.search(r'(?P<prefix>.*?)\bexpect(?:\s*\.\s*(?:soft|poll))?\s*\(', line)
                     if match:
                         prefix = match.group("prefix").strip()
                         if not (prefix.endswith("await") or prefix.endswith("return") or prefix.startswith("return") or "await " in prefix):
@@ -336,7 +346,7 @@ def lint_file(file_path: Path) -> List[LintViolation]:
                                 rule_id="PW-002",
                                 remediation="Add 'await' before expect: 'await expect(...)'."
                             ))
-            # 2. Missing await before async Playwright page actions
+            # 2. Missing await before async Playwright page/locator actions
             elif ASYNC_PAGE_ACTION_PATTERN.search(line):
                 # Check if statement is awaited or returned or inside Promise.all
                 if not any(kw in line for kw in ["await ", "return ", "Promise.all", "Promise.race", "void "]):
@@ -345,11 +355,22 @@ def lint_file(file_path: Path) -> List[LintViolation]:
                         violations.append(LintViolation(
                             idx,
                             "FLOATING_PROMISE_VIOLATION",
-                            f"Missing 'await' before async Playwright page operation: '{stripped}'. Un-awaited operations cause unhandled promise rejections.",
+                            f"Missing 'await' before async Playwright operation: '{stripped}'. Un-awaited operations cause unhandled promise rejections.",
                             severity="BLOCK",
                             rule_id="PW-002",
-                            remediation="Add 'await' before async Playwright method call: 'await page.click(...) or await page.goto(...)'."
+                            remediation="Add 'await' before async Playwright method call: 'await page.click(...)' or 'await locator.click(...)'."
                         ))
+
+            # Rule PW-005 extension: warn on { force: true } and deprecated page.waitForSelector
+            if FORCE_CLICK_OR_WAIT_SELECTOR_PATTERN.search(line):
+                violations.append(LintViolation(
+                    idx,
+                    "FRAGILE_LOCATOR_WARNING",
+                    f"Fragile or deprecated Playwright pattern detected: '{stripped}'. Avoid '{{ force: true }}' and deprecated 'page.waitForSelector()'.",
+                    severity="WARNING",
+                    rule_id="PW-005",
+                    remediation="Use web-first assertions ('await expect(locator).toBeVisible()') and semantic locators without force."
+                ))
 
         # Rule PW-004: No Focused Tests
         if is_js_ts:
@@ -447,22 +468,48 @@ def lint_file(file_path: Path) -> List[LintViolation]:
                 remediation="Limit concurrency burst batch size to <= 5 concurrent promises."
             ))
 
-        # Check for test blocks and test IDs
+        # Check for test blocks and per-test IDs (also honor describe-level ID)
+        if re.search(r'\btest\s*\.\s*describe\s*\(', line) and TEST_ID_PATTERN.search(line):
+            has_describe_id = True
         if re.search(r'\btest\s*\(', line):
             has_test_block = True
-            if TEST_ID_PATTERN.search(line):
+            if TEST_ID_PATTERN.search(line) or has_describe_id:
                 has_test_id = True
+            else:
+                untraced_test_lines.append((idx, stripped))
 
-    # Rule PW-003: Explicit ID Traceability
-    if has_test_block and not has_test_id:
+    # Rule ARCH-002: Detect manual sleep polling loops in Python
+    if is_python and MANUAL_SLEEP_LOOP_PATTERN.search(content):
         violations.append(LintViolation(
             1,
-            "TRACEABILITY_VIOLATION",
-            "Test cases must explicitly reference traceable Test Case, Gap, or Guard IDs in titles (e.g., test('TC-AUTH-001: ...') or test('GAP-xxx: ...') or test('GUARD-xxx: ...')).",
-            severity="BLOCK",
-            rule_id="PW-003",
-            remediation="Add traceable ID prefix in test title: 'TC-MODULE-001: ...' or 'GAP-001: ...' or 'GUARD-001: ...'."
+            "UTILITY_REUSE_WARNING",
+            "Manual while-loop with blocking sleep detected. Prefer existing retry/polling utilities.",
+            severity="WARNING",
+            rule_id="ARCH-002",
+            remediation="Use structured wait/polling utilities instead of manual while-loop polling."
         ))
+
+    # Rule PW-003: Explicit ID Traceability (per test block)
+    if has_test_block and (not has_test_id or untraced_test_lines):
+        if untraced_test_lines:
+            for t_line, t_src in untraced_test_lines:
+                violations.append(LintViolation(
+                    t_line,
+                    "TRACEABILITY_VIOLATION",
+                    f"Test block missing traceable ID (TC/GAP/GUARD): '{t_src}'.",
+                    severity="BLOCK",
+                    rule_id="PW-003",
+                    remediation="Add traceable ID prefix in test or describe title: 'TC-MODULE-001: ...', 'GAP-001: ...', or 'GUARD-001: ...'."
+                ))
+        else:
+            violations.append(LintViolation(
+                1,
+                "TRACEABILITY_VIOLATION",
+                "Test cases must explicitly reference traceable Test Case, Gap, or Guard IDs in titles (e.g., test('TC-AUTH-001: ...') or test('GAP-xxx: ...') or test('GUARD-xxx: ...')).",
+                severity="BLOCK",
+                rule_id="PW-003",
+                remediation="Add traceable ID prefix in test title: 'TC-MODULE-001: ...' or 'GAP-001: ...' or 'GUARD-001: ...'."
+            ))
 
     # Rule 4: Assertion Presence
     if has_test_block and not has_assertion:
