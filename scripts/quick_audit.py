@@ -283,8 +283,8 @@ class FastTrackQAAuditor:
             if cand and cand.exists():
                 try:
                     spec_content = cand.read_text(encoding="utf-8", errors="ignore")
-                except Exception:
-                    pass
+                except OSError as exc:
+                    logger.warning("Failed to read spec file %s: %s", cand, exc)
 
         findings = []
 

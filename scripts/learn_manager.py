@@ -236,7 +236,7 @@ def query_learnings(module_name: Optional[str] = None, target_skill: Optional[st
     try:
         skills_root = resolve_skills_root(project_root)
         learnings_file = get_learnings_file(skills_root)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         logger.warning("Unable to resolve project learning store; using bundled fallback: %s", exc)
         learnings_file = get_learnings_file()
 
@@ -269,7 +269,7 @@ def list_learnings(as_json: bool = False, project_root: Optional[str] = None) ->
     try:
         skills_root = resolve_skills_root(project_root)
         learnings_file = get_learnings_file(skills_root)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         logger.warning("Unable to resolve project learning store; using bundled fallback: %s", exc)
         learnings_file = get_learnings_file()
 

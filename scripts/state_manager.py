@@ -206,6 +206,7 @@ PROTECTED_CONTROL_FIELDS = {
     "current_state",
     "approval",
     "quality_gates",
+    "environment",
     "environment.tier",
     "environment.allowlist_verified",
     "history"
@@ -223,6 +224,20 @@ SENSITIVE_KEY_SUBSTRINGS = (
     "otp", "totp", "pin", "authorization", "session_id", "conn_str",
     "cookie", "session"
 )
+
+# Short tokens that must match whole underscore-delimited segments (prevents 'shipping'/'mapping' false positives)
+_WHOLE_TOKEN_SECRET_KEYS = {"pin", "otp", "totp", "jwt"}
+
+
+def _matches_sensitive_key(k_norm: str, candidates: Any) -> bool:
+    tokens = set(re.split(r"[^a-z0-9]+", k_norm))
+    for item in candidates:
+        if item in _WHOLE_TOKEN_SECRET_KEYS:
+            if item in tokens:
+                return True
+        elif item in k_norm:
+            return True
+    return False
 
 URI_CREDENTIAL_PATTERN = re.compile(r'([a-zA-Z0-9+.-]+://[^:\s@]+:)([^@\s]+)(@)')
 SENSITIVE_QUERY_PARAMS = re.compile(
@@ -257,7 +272,7 @@ def redact_sensitive_data(data: Any, key_name: Optional[str] = None) -> Any:
         redacted_dict = {}
         for k, v in data.items():
             k_norm = str(k).lower().replace("-", "_")
-            if any(sub in k_norm for sub in SENSITIVE_KEY_SUBSTRINGS):
+            if _matches_sensitive_key(k_norm, SENSITIVE_KEY_SUBSTRINGS):
                 if "hash" in k_norm:
                     redacted_dict[k] = v
                 elif isinstance(v, str) and ("bearer" in v.lower() or "://" in v):
@@ -291,7 +306,7 @@ def sanitize_metadata(data: Any, raise_on_secret: bool = True) -> Any:
         sanitized = {}
         for k, v in data.items():
             k_norm = str(k).lower().replace("-", "_")
-            if any(forbidden in k_norm for forbidden in FORBIDDEN_SECRET_KEYS):
+            if _matches_sensitive_key(k_norm, FORBIDDEN_SECRET_KEYS):
                 if raise_on_secret:
                     raise ValueError(f"Security Alert: Attempted to persist sensitive credential key '{k}' into state.")
                 else:
@@ -545,25 +560,28 @@ class WorkflowStateManager:
             data["_version"] = disk_version + 1
             data["updated_at"] = self._now()
             clean_data = redact_sensitive_data(data)
-            # Atomic file write with backup snapshot to prevent 0-byte state corruption
+            # Atomic file write with true previous-state backup snapshot
             tmp_file = self.state_file.with_name(f"{self.state_file.name}.{os.getpid()}.tmp")
             bak_file = self.state_file.with_name(f"{self.state_file.name}.bak")
-            with open(tmp_file, "w", encoding="utf-8") as f:
-                json.dump(clean_data, f, indent=2, ensure_ascii=False)
-            if self.state_file.exists():
-                try:
-                    with open(bak_file, "w", encoding="utf-8") as bf:
-                        json.dump(clean_data, bf, indent=2, ensure_ascii=False)
-                except OSError as exc:
-                    logger.warning("Unable to create state backup %s: %s", bak_file, exc)
-            for attempt in range(5):
-                try:
-                    os.replace(tmp_file, self.state_file)
-                    break
-                except PermissionError:
-                    if attempt == 4:
-                        raise
-                    getattr(time, "sleep")(0.02)
+            try:
+                with open(tmp_file, "w", encoding="utf-8") as f:
+                    json.dump(clean_data, f, indent=2, ensure_ascii=False)
+                if self.state_file.exists():
+                    try:
+                        shutil.copy2(self.state_file, bak_file)
+                    except OSError as exc:
+                        logger.warning("Unable to create state backup %s: %s", bak_file, exc)
+                for attempt in range(5):
+                    try:
+                        os.replace(tmp_file, self.state_file)
+                        break
+                    except PermissionError:
+                        if attempt == 4:
+                            raise
+                        getattr(time, "sleep")(0.02)
+            except Exception:
+                tmp_file.unlink(missing_ok=True)
+                raise
 
     def init_state(
         self, 
@@ -835,7 +853,11 @@ class WorkflowStateManager:
         
         normalized_path = field_path.strip().lower()
         for protected in PROTECTED_CONTROL_FIELDS:
-            if normalized_path == protected or normalized_path.startswith(f"{protected}."):
+            if (
+                normalized_path == protected
+                or normalized_path.startswith(f"{protected}.")
+                or protected.startswith(f"{normalized_path}.")
+            ):
                 raise PermissionError(
                     f"Access Denied: Field '{field_path}' is a protected control field and cannot be mutated via set_field."
                 )

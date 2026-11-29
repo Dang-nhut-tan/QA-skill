@@ -51,6 +51,9 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements-dev.txt
 
+    - name: Run AI Coding Quality Gate (Zero Sleep / Anti-Flake / Security)
+      run: python scripts/quality_gate.py scripts/ tests/fixtures/browser/ tests/smoke.spec.js
+
     - name: Run Python Regression Suite
       run: pytest -v tests/
 

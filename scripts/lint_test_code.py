@@ -468,15 +468,16 @@ def lint_file(file_path: Path) -> List[LintViolation]:
                 remediation="Limit concurrency burst batch size to <= 5 concurrent promises."
             ))
 
-        # Check for test blocks and per-test IDs (also honor describe-level ID)
-        if re.search(r'\btest\s*\.\s*describe\s*\(', line) and TEST_ID_PATTERN.search(line):
-            has_describe_id = True
-        if re.search(r'\btest\s*\(', line):
-            has_test_block = True
-            if TEST_ID_PATTERN.search(line) or has_describe_id:
-                has_test_id = True
-            else:
-                untraced_test_lines.append((idx, stripped))
+        # Check for test blocks and per-test IDs (JS/TS only; also honor describe-level ID)
+        if is_js_ts:
+            if re.search(r'\btest\s*\.\s*describe\s*\(', line) and TEST_ID_PATTERN.search(line):
+                has_describe_id = True
+            if re.search(r'(?<!\.)\btest\s*\(', line):
+                has_test_block = True
+                if TEST_ID_PATTERN.search(line) or has_describe_id:
+                    has_test_id = True
+                else:
+                    untraced_test_lines.append((idx, stripped))
 
     # Rule ARCH-002: Detect manual sleep polling loops in Python
     if is_python and MANUAL_SLEEP_LOOP_PATTERN.search(content):
