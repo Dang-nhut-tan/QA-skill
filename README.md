@@ -36,31 +36,59 @@
 
 ## 🔄 2. Quy Trình 8 Bước & 2 Chốt Chặn Kiểm Soát Người Dùng
 
-```
-Step 0: module-intake ──────────────> Nghiên cứu chuẩn ngành & nạp cấu hình
-Step 1: codegraph-context-discovery ─> Phân tích AST, cây gọi hàm, dựng sơ đồ Mermaid
-Step 2: requirement-gap-analysis ───> Vạch trần kẽ hở logic & điểm ức chế UX
-   │
-   ├── [GATE 1: Làm Rõ Mâu Thuẫn — Tùy chọn] ──> Chỉ dừng hỏi nếu spec xung đột chặn luồng
-   │
-Step 3: playwright-investigation ────> [ZERO-BYPASS GATE] Xác minh lỗi sống (Playwright CLI / MCP)
-   │    & api-investigation           • Dual Proof: Ảnh chụp chú thích từng bước (evidence/ + bug-report.md)
-   │                                  • Script repro độc lập tests/repro/ (chạy --headed, KHÔNG --debug)
-   │
-Step 4: testcase-design ────────────> Coverage-First ISTQB (EP/BVA/State/Decision Table theo Tier S/M/L,
-   │                                  bỏ fix cứng số lượng) + Đường dẫn độc lập Grey-Box từ Mermaid
-Step 5: testcase-review-export ─────> Kiểm toán RTM + Grey-Box Path (path_coverage_validator.py),
-   │                                  xuất Excel 3-sheet 13 cột Pastel Badges (tra schema qua --schema)
-   │
-   └── [GATE 2: CHỐT CHẶN HÀI LÒNG] ──> BẮT BUỘC NGƯỜI DÙNG DUYỆT (Khóa mã băm SHA-256)
-        │
-        ├── Nhánh A: Hài lòng (Manual) ─> Dừng để kiểm thử thủ công
-        ├── Nhánh B: Yêu cầu sửa ───────> Quay lại Step 4 chỉnh sửa testcase
-        └── Nhánh C: Duyệt Automation ──> Chuyển tiếp Step 6
-             │
-Step 6: automation-implementation ──> Viết Playwright POM chuẩn Senior (Zero sleeps, C1-C6)
-Step 7: test-execution-debugging ───> Chạy Playwright CLI, tự sửa lỗi locator (tối đa 2 lần)
-        └── continuous-learning ────> Đúc kết bài học dự án (LRN) vào tri thức hệ thống
+```mermaid
+flowchart TD
+    subgraph P1 ["🔍 GIAI ĐOẠN 1: KHÁM PHÁ & PHÂN TÍCH"]
+        S0["Step 0: module-intake\nPreflight CodeGraph, MarkItDown & Benchmark"]
+        S1["Step 1: codegraph-context-discovery\nQuét AST BFS, 3 Câu Hỏi Vàng & Mermaid"]
+        S2["Step 2: requirement-gap-analysis\n5 pha User Friction: GUARD / ADV / GAP"]
+        S0 --> S1 --> S2
+    end
+
+    G1{"GATE 1 (Tùy chọn)\nSpec xung đột chặn luồng?"}
+    S2 --> G1
+
+    subgraph P2 ["🎭 GIAI ĐOẠN 2: KIỂM CHỨNG THỰC NGHIỆM (ZERO-BYPASS)"]
+        S3["Step 3: playwright-investigation & api-investigation\nDual Proof: Ảnh chú thích evidence/ + tests/repro/ (--headed)"]
+    end
+
+    G1 -->|"Không / Đã làm rõ"| S3
+    G1 -->|"Có mâu thuẫn"| G1_WAIT["Dừng hỏi BA / PO chốt phương án"]
+    G1_WAIT --> S3
+
+    subgraph P3 ["📊 GIAI ĐOẠN 3: THIẾT KẾ TESTCASE & KIỂM TOÁN"]
+        S4["Step 4: testcase-design\nOption C ISTQB (EP/BVA/State/Decision Table) + Grey-Box Path"]
+        S5["Step 5: testcase-review-export\nRTM + path_coverage_validator.py -> Excel 3-sheet 13 cột"]
+        S3 --> S4 --> S5
+    end
+
+    G2{"🔴 GATE 2 (BẮT BUỘC)\nNgười dùng duyệt Excel?\n(Khóa mã băm SHA-256)"}
+    S5 --> G2
+
+    G2 -->|"Nhánh A: Hài lòng (Manual)"| END_M(["✅ Dừng để kiểm thử thủ công"])
+    G2 -->|"Nhánh B: Yêu cầu sửa"| S4
+
+    subgraph P4 ["🤖 GIAI ĐOẠN 4: SENIOR PLAYWRIGHT POM & TỰ HỌC"]
+        S6["Step 6: automation-implementation\nSenior POM (storageState, test.extend, C1-C6, Quality Gate)"]
+        S7["Step 7: test-execution-debugging\nChạy CLI --repeat-each=3, Auto-Fix tối đa 2 lần"]
+        S8["Step 7+: continuous-learning\nĐề xuất bài học LRN chờ duyệt"]
+        S6 --> S7 --> S8
+    end
+
+    G2 -->|"Nhánh C: Duyệt Automation"| S6
+    S8 --> END_A(["🎉 Hoàn tất bàn giao"])
+
+    classDef discover fill:#DBEAFE,stroke:#2563EB,stroke-width:1.5px,color:#1E3A8A
+    classDef verify fill:#FEF3C7,stroke:#D97706,stroke-width:1.5px,color:#92400E
+    classDef design fill:#CCFBF1,stroke:#0D9488,stroke-width:1.5px,color:#134E4A
+    classDef gate fill:#FEE2E2,stroke:#DC2626,stroke-width:2px,color:#991B1B
+    classDef auto fill:#DCFCE7,stroke:#16A34A,stroke-width:1.5px,color:#14532D
+
+    class S0,S1,S2 discover
+    class S3 verify
+    class S4,S5 design
+    class G1,G1_WAIT,G2 gate
+    class S6,S7,S8,END_M,END_A auto
 ```
 
 ---
