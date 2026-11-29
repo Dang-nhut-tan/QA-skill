@@ -41,52 +41,35 @@
 ```mermaid
 flowchart TD
     START(["🚀 Bắt đầu: Bạn giao tính năng cần kiểm thử"])
-
-    subgraph G1 ["1️⃣  HIỂU NGHIỆP VỤ & ĐỌC MÃ NGUỒN"]
-        direction TB
-        B0["Bước 0 · Tiếp nhận yêu cầu\nĐọc tài liệu & xem các sản phẩm lớn làm thế nào"]
-        B1["Bước 1 · Vẽ bản đồ tính năng\nĐọc code thật & dựng sơ đồ luồng hoạt động"]
-        B2["Bước 2 · Soi lỗi & điểm gây khó chịu\nTìm chỗ code lệch tài liệu & điểm người dùng dễ bực"]
-        B0 --> B1 --> B2
-    end
+    B0["1️⃣ Bước 0 · Tiếp nhận yêu cầu\nĐọc tài liệu & tham khảo sản phẩm chuẩn ngành"]
+    B1["1️⃣ Bước 1 · Vẽ bản đồ tính năng\nĐọc mã nguồn thật & dựng sơ đồ luồng hoạt động"]
+    B2["1️⃣ Bước 2 · Soi lỗi & điểm gây khó chịu\nTìm chỗ code lệch tài liệu & điểm người dùng dễ bực"]
+    C1{"🟡 CHỐT 1 (Tùy chọn)\nTài liệu có chỗ nào mâu thuẫn?"}
+    H1["💬 Hỏi BA / PO chốt nghiệp vụ"]
+    B3["2️⃣ Bước 3 · Chạy thử tận mắt (BẮT BUỘC)\nMở web & API xác minh lỗi thật, chụp ảnh khoanh đỏ"]
+    B4["3️⃣ Bước 4 · Thiết kế kịch bản kiểm thử\nPhủ đủ mọi nhánh luồng, giá trị biên & tình huống xấu"]
+    B5["3️⃣ Bước 5 · Kiểm tra chéo & Xuất Excel\nĐảm bảo không sót yêu cầu, không trùng lặp"]
+    C2{"🔴 CHỐT 2 (BẮT BUỘC DỪNG)\nBạn xem file Excel — đã hài lòng chưa?"}
+    DONE_M(["📋 Dừng để bạn tự kiểm thử thủ công"])
+    B6["4️⃣ Bước 6 · Viết kịch bản chạy tự động\nTái sử dụng phiên đăng nhập & kiểm tra chất lượng code"]
+    B7["4️⃣ Bước 7 · Chạy thử & Tự rút kinh nghiệm\nChạy lặp chống chập chờn, đề xuất bài học chờ duyệt"]
+    DONE_A(["🎉 Hoàn tất bàn giao bộ kiểm thử"])
 
     START --> B0
-
-    C1{"🟡 CHỐT 1 (Tùy chọn)\nTài liệu có chỗ nào mâu thuẫn?"}
+    B0 --> B1
+    B1 --> B2
     B2 --> C1
-    C1 -->|"Có — cần hỏi lại"| H1["💬 Hỏi BA / PO chốt nghiệp vụ"]
+    C1 -->|"Có — cần hỏi lại"| H1
     H1 --> B3
-
-    subgraph G2 ["2️⃣  CHẠY THỬ TẬN MẮT TRÊN TRÌNH DUYỆT (BẮT BUỘC)"]
-        B3["Bước 3 · Kiểm chứng lỗi thật\nMở web & API chạy thử, chụp ảnh khoanh đỏ chỗ lỗi\nvà loại bỏ hoàn toàn lỗi báo nhầm"]
-    end
-
     C1 -->|"Rõ ràng rồi"| B3
-
-    subgraph G3 ["3️⃣  VIẾT TESTCASE & XUẤT FILE EXCEL"]
-        direction TB
-        B4["Bước 4 · Thiết kế kịch bản kiểm thử\nPhủ đủ mọi nhánh luồng, giá trị biên & tình huống xấu"]
-        B5["Bước 5 · Kiểm tra chéo & Xuất Excel\nĐảm bảo không sót yêu cầu, không trùng lặp"]
-        B4 --> B5
-    end
-
     B3 --> B4
-
-    C2{"🔴 CHỐT 2 (BẮT BUỘC DỪNG)\nBạn xem file Excel — đã hài lòng chưa?"}
+    B4 --> B5
     B5 --> C2
-
-    C2 -->|"Chưa — cần chỉnh thêm"| B4
-    C2 -->|"Hài lòng — tự test tay"| DONE_M(["📋 Dừng tại đây để bạn kiểm thử thủ công"])
-
-    subgraph G4 ["4️⃣  VIẾT MÃ TỰ ĐỘNG & TỰ RÚT KINH NGHIỆM"]
-        direction TB
-        B6["Bước 6 · Viết kịch bản chạy tự động\nTái sử dụng phiên đăng nhập, kiểm tra chất lượng code"]
-        B7["Bước 7 · Chạy thử & Tự sửa lỗi nhỏ\nChạy lặp nhiều lần chống chập chờn, ghi nhận bài học"]
-        B6 --> B7
-    end
-
-    C2 -->|"Hài lòng — viết tự động luôn"| B6
-    B7 --> DONE_A(["🎉 Hoàn tất bàn giao bộ kiểm thử"])
+    C2 -->|"Chưa — sửa lại"| B4
+    C2 -->|"Hài lòng — test tay"| DONE_M
+    C2 -->|"Hài lòng — chạy tự động"| B6
+    B6 --> B7
+    B7 --> DONE_A
 
     classDef startend fill:#EEF2FF,stroke:#4F46E5,stroke-width:2px,color:#312E81
     classDef stage1 fill:#EFF6FF,stroke:#3B82F6,stroke-width:1.5px,color:#1E3A8A
