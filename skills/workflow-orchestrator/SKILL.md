@@ -33,6 +33,9 @@ During Step 3A (`RUNTIME_INVESTIGATION`):
 * **Secondary / Fallback Engine (Black-Box / Obfuscated DOM): Playwright MCP Interactive Tools**
   When targeting external systems without shell access, dynamic selectors are obfuscated, or interactive exploratory probing is needed: use Playwright MCP interactive tools (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_console_messages`, `browser_network_requests`).
 
+### 3.2. Adaptive Step 3B API Dispatch (`scripts/api_workload_manager.py`)
+During Step 3B (`API_INVESTIGATION`), invoke `determine_api_investigation_strategy(gaps, host_supports_subagent)` to decide between skipping, sequential execution, or subagent delegation to `api-investigator`, and format bounded chat summaries with `format_api_chat_summary`.
+
 ---
 
 ## 4. Workflow State Machine & Lifecycle Graph

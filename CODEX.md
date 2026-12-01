@@ -119,7 +119,7 @@ flowchart TD
 ## 5. CHÍNH SÁCH CÔNG CỤ & KIẾN TRÚC LAI (HYBRID ARCHITECTURE)
 
 ### 1. Khám phá mã nguồn bằng CodeGraph (JIT Discovery):
-- Được phép duyệt toàn bộ cây dependency nhưng **bắt buộc áp trần an toàn**: `max_depth = 3`, `max_nodes = 50`, timeout tiến trình 60s.
+- Được phép duyệt toàn bộ cây dependency nhưng **bắt buộc áp trần an toàn**: `max_depth = 3`, `max_nodes = 500`, timeout tiến trình 60s.
 - Nếu chạm trần hoặc parser lỗi, trạng thái ghi nhận là `DISCOVERY_INCOMPLETE` kèm cảnh báo minh bạch; **tuyệt đối không được báo hoàn tất dối**.
 
 ### 2. Kiến trúc Lai cho Kiểm chứng Giao diện (Playwright Hybrid):

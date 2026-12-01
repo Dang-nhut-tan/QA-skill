@@ -35,7 +35,11 @@ def test_validator_missing_codegraph_returns_nonzero(tmp_path):
     env = os.environ.copy()
     # Strip any directory that has codegraph from PATH
     paths = env.get("PATH", "").split(os.pathsep)
-    filtered_paths = [p for p in paths if not (Path(p) / "codegraph").exists() and not (Path(p) / "codegraph.cmd").exists() and not (Path(p) / "codegraph.exe").exists()]
+    codegraph_bins = ("codegraph", "codegraph.cmd", "codegraph.exe", "codegraph.bat", "codegraph.ps1")
+    filtered_paths = [
+        p for p in paths
+        if not any((Path(p) / b).exists() for b in codegraph_bins)
+    ]
     env["PATH"] = os.pathsep.join(filtered_paths)
 
     res = subprocess.run(
@@ -53,12 +57,13 @@ def test_validator_missing_playwright_returns_nonzero(tmp_path):
     """Case 3: When Playwright Test Runner is missing, exit code must be non-zero (1)."""
     env = os.environ.copy()
     paths = env.get("PATH", "").split(os.pathsep)
+    pw_npx_bins = (
+        "playwright", "playwright.cmd", "playwright.exe", "playwright.bat", "playwright.ps1",
+        "npx", "npx.cmd", "npx.exe", "npx.bat", "npx.ps1",
+    )
     filtered_paths = [
-        p for p in paths 
-        if not (Path(p) / "playwright").exists() 
-        and not (Path(p) / "playwright.cmd").exists() 
-        and not (Path(p) / "npx").exists() 
-        and not (Path(p) / "npx.cmd").exists()
+        p for p in paths
+        if not any((Path(p) / b).exists() for b in pw_npx_bins)
     ]
     env["PATH"] = os.pathsep.join(filtered_paths)
 

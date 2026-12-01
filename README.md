@@ -104,7 +104,7 @@ flowchart TD
 ## 🎭 3. Bằng Chứng Lỗi Kép (Dual Proof) & Kiến Trúc Lai Playwright
 
 1. **Bằng chứng ảnh chú thích từng bước (`evidence/` + `<module>-bug-report.md`):**
-   * Khi xác minh bug sống qua **Playwright CLI** hoặc **Playwright MCP**, agent chụp ảnh màn hình đã tải xong, khoanh khung đỏ `#dc2626` + nhãn tiếng Việt ở Bước 1 và khung cam `#b45309` ở Bước 2, rồi kiểm chứng 100% ảnh tồn tại bằng `scripts/verify_and_embed_images.py`.
+   * Khi xác minh bug sống qua **Playwright CLI** hoặc **Playwright MCP**, agent dùng helper chuẩn hóa [`templates/playwright-annotate-helper.js`](templates/playwright-annotate-helper.js) (`captureAnnotatedScreenshot`) để chụp ảnh đã tải xong với khung đỏ `#dc2626` + nhãn tiếng Việt ở Bước 1 và khung cam `#b45309` ở Bước 2, rồi kiểm chứng 100% ảnh tồn tại bằng `scripts/verify_and_embed_images.py`.
 2. **Playwright Test Runner (`npx playwright test`) — Tái hiện tự động (`--headed`, KHÔNG `--debug`):**
    * Đóng gói kịch bản tái hiện độc lập trong `tests/repro/` (zero sleep) hoặc bảo vệ phòng vệ trong `tests/guards/`.
    * Chạy lại 1-click bằng `--headed` (`npm run <module>:gap:<id>`) hoặc headless (~1.5s, 0 token ngữ cảnh) — bỏ hoàn toàn chế độ dừng từng bước `--debug`.
@@ -149,7 +149,17 @@ flowchart TD
 
 ---
 
-## 🚀 6. Bắt Đầu Nhanh (3 Bước)
+## 🎯 6. Ví Dụ Đầu Ra Thực Tế (`examples/order-management/`)
+
+Xem trước bộ kết quả mẫu của một vòng kiểm thử hoàn chỉnh cho phân hệ Order Management:
+* [`examples/order-management/module-context.md`](examples/order-management/module-context.md) — Ngữ cảnh AST & sơ đồ luồng Mermaid ở Step 1.
+* [`examples/order-management/order-gaps.md`](examples/order-management/order-gaps.md) — Danh mục kẽ hở đánh số, guard bảo vệ & lệnh `--headed`.
+* [`examples/order-management/order-bug-report.md`](examples/order-management/order-bug-report.md) — Báo cáo lỗi kèm ảnh chụp chú thích thật từ Playwright DOM Overlay.
+* [`examples/order-management/order.pom.spec.ts`](examples/order-management/order.pom.spec.ts) — Script Playwright POM chuẩn Senior (`test.extend()`, Component Object, `test.step()`).
+
+---
+
+## 🚀 7. Bắt Đầu Nhanh (3 Bước)
 
 ### Bước 1: Cài đặt công cụ nền tảng (Chỉ chạy 1 lần)
 ```powershell

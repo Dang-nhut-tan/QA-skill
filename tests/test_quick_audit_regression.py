@@ -125,11 +125,13 @@ def test_quick_discovery_incomplete_reported_honestly(tmp_path):
         target_path="non/existent/missing_service.ts",
         target_symbol="nonExistentFunction12345",
     )
+    assert res["status"] == "INCOMPLETE"
     assert auditor.discovery_complete is False
     assert auditor.discovery_metadata["status"] == "DISCOVERY_INCOMPLETE"
     assert "DISCOVERY_INCOMPLETE" in auditor.report_markdown
-    # State history must contain DISCOVERY_INCOMPLETE
+    # State history must contain DISCOVERY_INCOMPLETE and end in DISCOVERY_INCOMPLETE
     state = auditor.state_mgr.load()
+    assert state["current_state"] == "DISCOVERY_INCOMPLETE"
     states_in_history = [h.get("to_state") or h.get("state") for h in state["history"]]
     assert "DISCOVERY_INCOMPLETE" in states_in_history
 
@@ -330,4 +332,147 @@ def test_quick_unrelated_fixture_evidence_contract(tmp_path):
 
     for f in auditor.findings:
         assert f.get("verification_status") in ["SUSPECTED", "NOT_VERIFIED", "NOT_APPLICABLE"]
+
+
+def test_quick_large_file_no_truncation_and_real_line_number(tmp_path):
+    """17. Verify files >2000 chars are not truncated and line_number matches real file line."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    padding = "\n".join(f"// padding documentation line {idx}: billing helper comment text" for idx in range(1, 65))
+    target_file = src_dir / "invoice.ts"
+    content = (
+        f"{padding}\n"
+        "export function processInvoice(amount: number): { status: number; ok: boolean } {\n"
+        "  if (amount < 0) {\n"
+        "    return { status: 200, ok: true };\n"
+        "  }\n"
+        "  return { status: 201, ok: true };\n"
+        "}\n"
+    )
+    assert len(content) > 2500
+    target_file.write_text(content, encoding="utf-8")
+
+    expected_line = next(
+        idx for idx, line in enumerate(content.splitlines(), start=1) if "if (amount < 0)" in line
+    )
+    assert expected_line > 65
+
+    auditor = FastTrackQAAuditor(tmp_path, module_name="test-large-file", base_url="http://localhost:3000")
+    auditor.run_audit(target_path=str(target_file), target_symbol="processInvoice")
+
+    error_contract = next(f for f in auditor.findings if f["group_key"] == "ERROR_CONTRACT")
+    assert error_contract["id"] == "GAP-QUICK-004"
+    assert error_contract["verification_status"] == "SUSPECTED"
+    assert error_contract["line_number"] == expected_line
+
+
+def test_quick_discovery_incomplete_halts_before_gap_analysis(tmp_path):
+    """18. Verify DISCOVERY_INCOMPLETE halts pipeline cleanly without running Step 2 or Step 3."""
+    auditor = FastTrackQAAuditor(tmp_path, module_name="test-halt-incomplete")
+    res = auditor.run_audit(
+        target_path="missing/dir/nope.ts",
+        target_symbol="ghostFunction",
+    )
+    assert res["status"] == "INCOMPLETE"
+    assert auditor.findings == []
+    assert auditor.timings["gap_analysis"] == 0.0
+    assert auditor.timings["verification"] == 0.0
+    state = auditor.state_mgr.load()
+    assert state["current_state"] == "DISCOVERY_INCOMPLETE"
+    history_states = [h.get("to_state") or h.get("state") for h in state["history"]]
+    assert "GAP_ANALYSIS" not in history_states
+    assert "COMPLETED" not in history_states
+
+
+def test_quick_generic_non_order_module_detection(tmp_path):
+    """19. Verify brand-new non-order module detects async freeze, silent-200 API flaw, and hidden symbol with real line numbers."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    payment_ts = src_dir / "payment.ts"
+    payment_spec = tmp_path / "payment-spec.md"
+
+    payment_spec.write_text(
+        "# Payment Spec\nCovers chargeCard workflow for settled payments.\n",
+        encoding="utf-8",
+    )
+    code = (
+        "export async function chargeCard(amount: number): Promise<{ status: number; body: string }> {\n"
+        "  const spinner = true;\n"
+        "  await Promise.resolve(spinner);\n"
+        "  if (amount <= 0) {\n"
+        "    return { status: 200, body: 'bypassed' };\n"
+        "  }\n"
+        "  return { status: 201, body: 'charged' };\n"
+        "}\n\n"
+        "export function triggerSecretRebate(userId: string): number {\n"
+        "  return userId.length * 5;\n"
+        "}\n"
+    )
+    payment_ts.write_text(code, encoding="utf-8")
+
+    auditor = FastTrackQAAuditor(tmp_path, module_name="test-generic-payment", base_url="http://localhost:3000")
+    auditor.run_audit(
+        target_path=str(payment_ts),
+        target_symbol="chargeCard",
+        spec_path=str(payment_spec),
+    )
+
+    by_group = {f["group_key"]: f for f in auditor.findings}
+    assert by_group["ASYNC_RECOVERY"]["id"] == "GAP-QUICK-003"
+    assert by_group["ASYNC_RECOVERY"]["verification_status"] == "SUSPECTED"
+    assert by_group["ASYNC_RECOVERY"]["line_number"] == 1
+
+    assert by_group["ERROR_CONTRACT"]["id"] == "GAP-QUICK-004"
+    assert by_group["ERROR_CONTRACT"]["verification_status"] == "SUSPECTED"
+    assert by_group["ERROR_CONTRACT"]["line_number"] == 4
+
+    assert by_group["HIDDEN_LOGIC"]["id"] == "GAP-QUICK-005"
+    assert by_group["HIDDEN_LOGIC"]["verification_status"] == "SUSPECTED"
+    assert by_group["HIDDEN_LOGIC"]["line_number"] == 10
+    assert "triggerSecretRebate" in by_group["HIDDEN_LOGIC"]["description"]
+
+
+def test_quick_hidden_logic_does_not_claim_false_confirmed_guard(tmp_path):
+    """20. Verify lexical spec match in HIDDEN_LOGIC stays NOT_VERIFIED instead of falsely claiming CONFIRMED_GUARD."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    refund_ts = src_dir / "refund.ts"
+    refund_spec = tmp_path / "refund-spec.md"
+
+    refund_spec.write_text("# Refund Spec\nHandles refund issuance cleanly.\n", encoding="utf-8")
+    refund_ts.write_text(
+        "export function issueRefund(refundId: string): boolean {\n"
+        "  if (!refundId) {\n"
+        "    throw new Error('Missing refundId');\n"
+        "  }\n"
+        "  return true;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    auditor = FastTrackQAAuditor(tmp_path, module_name="test-honest-hidden-logic", base_url="http://localhost:3000")
+    auditor.run_audit(
+        target_path=str(refund_ts),
+        target_symbol="issueRefund",
+        spec_path=str(refund_spec),
+    )
+    hidden = next(f for f in auditor.findings if f["group_key"] == "HIDDEN_LOGIC")
+    assert hidden["verification_status"] == "NOT_VERIFIED"
+    assert hidden["verification_status"] != "CONFIRMED_GUARD"
+
+
+def test_quick_audit_source_has_no_hardcoded_fixture_identifiers():
+    """21. Verify scripts/quick_audit.py contains zero hardcoded order-app fixture identifiers."""
+    quick_audit_path = PROJECT_ROOT / "scripts" / "quick_audit.py"
+    source = quick_audit_path.read_text(encoding="utf-8")
+    forbidden = [
+        "applyLoyaltyPoints",
+        "btn-calc-shipping",
+        "accepted_without_validation",
+        "order-ui-bug-repro",
+        "order-api-bug-repro",
+    ]
+    found = [token for token in forbidden if token in source]
+    assert found == [], f"Hardcoded fixture identifiers still present in scripts/quick_audit.py: {found}"
+
 

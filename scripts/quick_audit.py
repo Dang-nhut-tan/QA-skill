@@ -13,7 +13,7 @@ import os
 import re
 import sys
 import time
-import json
+import shutil
 import subprocess
 import logging
 from pathlib import Path
@@ -24,15 +24,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.state_manager import (
-    WorkflowStateManager,
-    classify_environment,
-    redact_credentials_in_string,
-)
-from scripts.codegraph_discovery import (
-    MethodDiscoveryEngine,
-    JavaScriptTypeScriptASTAdapter,
-)
+from scripts.state_manager import WorkflowStateManager
+from scripts.codegraph_discovery import MethodDiscoveryEngine
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +66,227 @@ VERIFICATION_STATUSES = [
     "NOT_APPLICABLE",
 ]
 
+REMEDIATION_BY_GROUP: Dict[str, str] = {
+    "DATA_LOSS": "Bổ sung cơ chế lưu nháp (autosave/localStorage) hoặc tránh reset toàn bộ form khi validation hoặc API trả lỗi.",
+    "DUPLICATE_ACTION": "Vô hiệu hóa nút gửi trong khi request đang xử lý (isSubmitting/disabled), thêm debounce/throttle và idempotency key ở API.",
+    "ASYNC_RECOVERY": "Bọc thao tác bất đồng bộ trong try/catch/finally để luôn khôi phục trạng thái loading/disabled khi gặp lỗi hoặc timeout.",
+    "ERROR_CONTRACT": "Kiểm tra hợp đồng đầu vào ở phía server, từ chối payload không hợp lệ với HTTP 4xx hoặc exception rõ ràng thay vì âm thầm trả 2xx hay nuốt lỗi.",
+    "HIDDEN_LOGIC": "Đối chiếu với BA/PO để cập nhật tài liệu đặc tả cho các hàm/luồng chưa được mô tả, hoặc loại bỏ logic nghiệp vụ dư thừa.",
+}
+
+_GENERIC_STOP_WORDS = {
+    "get", "set", "is", "has", "do", "run", "handle", "create", "update",
+    "delete", "validate", "check", "apply", "process", "fetch", "compute",
+    "calculate", "submit", "api", "fn", "func", "helper", "utils", "trigger",
+}
+
+_GROUP_SPEC_KEYWORDS: Dict[str, Tuple[str, ...]] = {
+    "ERROR_CONTRACT": ("api", "contract"),
+    "ASYNC_RECOVERY": ("ui", "async", "freeze"),
+    "DUPLICATE_ACTION": ("dup", "double"),
+    "DATA_LOSS": ("form", "data"),
+}
+
+
+def _line_number_for_offset(source: str, offset: int) -> int:
+    """Return 1-based line number for a character offset in source."""
+    return source.count("\n", 0, max(0, offset)) + 1
+
+
+def _line_excerpt(source: str, offset: int, max_len: int = 120) -> str:
+    """Extract a single trimmed source line around offset for grounded evidence."""
+    if not source:
+        return ""
+    pos = max(0, min(offset, len(source) - 1))
+    line_start = source.rfind("\n", 0, pos) + 1
+    line_end = source.find("\n", pos)
+    if line_end == -1:
+        line_end = len(source)
+    snippet = source[line_start:line_end].strip()
+    if len(snippet) > max_len:
+        return snippet[: max_len - 3] + "..."
+    return snippet
+
+
+def _skip_string_or_comment(source: str, idx: int) -> Optional[int]:
+    """If idx starts a string literal or JS/TS comment, return the index after it."""
+    ch = source[idx]
+    n = len(source)
+    if ch in ("'", '"', "`"):
+        quote = ch
+        i = idx + 1
+        while i < n:
+            if source[i] == "\\":
+                i += 2
+                continue
+            if source[i] == quote:
+                return i + 1
+            i += 1
+        return n
+    if source.startswith("//", idx):
+        nl = source.find("\n", idx)
+        return n if nl == -1 else nl + 1
+    if source.startswith("/*", idx):
+        end = source.find("*/", idx + 2)
+        return n if end == -1 else end + 2
+    return None
+
+
+def _find_matching_delimiter(source: str, open_idx: int, open_ch: str, close_ch: str) -> Optional[int]:
+    """Find matching closing delimiter from open_idx while skipping strings and comments."""
+    if open_idx < 0 or open_idx >= len(source) or source[open_idx] != open_ch:
+        return None
+    depth = 0
+    i = open_idx
+    n = len(source)
+    while i < n:
+        skipped = _skip_string_or_comment(source, i)
+        if skipped is not None:
+            i = skipped
+            continue
+        if source[i] == open_ch:
+            depth += 1
+        elif source[i] == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def _next_non_ws_index(source: str, idx: int) -> int:
+    """Advance past whitespace and comments from idx."""
+    n = len(source)
+    i = idx
+    while i < n:
+        if source[i].isspace():
+            i += 1
+            continue
+        if source.startswith("//", i) or source.startswith("/*", i):
+            skipped = _skip_string_or_comment(source, i)
+            i = skipped if skipped is not None else n
+            continue
+        break
+    return i
+
+
+def _extract_js_body_after_params(source: str, search_from: int) -> Optional[int]:
+    """Locate the closing brace of a JS/TS function body, skipping TS return-type braces."""
+    n = len(source)
+    i = search_from
+    while i < n:
+        skipped = _skip_string_or_comment(source, i)
+        if skipped is not None:
+            i = skipped
+            continue
+        if source[i] == "{":
+            close_idx = _find_matching_delimiter(source, i, "{", "}")
+            if close_idx is None:
+                return None
+            nxt = _next_non_ws_index(source, close_idx + 1)
+            # If followed by another block, generic closing, union/intersection, or arrow, it's a TS return type
+            if nxt < n and (source[nxt] in ("{", "|", "&", ">", ",", ")", "]") or source.startswith("=>", nxt)):
+                i = close_idx + 1
+                continue
+            return close_idx
+        if source[i] == ";":
+            return None
+        i += 1
+    return None
+
+
+def _extract_symbol_block(source: str, symbol: Optional[str]) -> Tuple[str, int]:
+    """
+    Extract the declaration and body block for target symbol along with its character offset.
+    Falls back to (source, 0) when symbol is omitted or cannot be isolated cleanly.
+    """
+    if not source or not symbol:
+        return source, 0
+
+    escaped = re.escape(symbol)
+
+    # 1. JS/TS function declaration
+    fn_re = re.compile(
+        rf'(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+{escaped}\s*(?:<[^>{{}}]*>)?\s*\('
+    )
+    m = fn_re.search(source)
+    if m:
+        params_end = _find_matching_delimiter(source, m.end() - 1, "(", ")")
+        if params_end is not None:
+            body_end = _extract_js_body_after_params(source, params_end + 1)
+            if body_end is not None:
+                return source[m.start() : body_end + 1], m.start()
+
+    # 2. JS/TS arrow or function expression assigned to const/let/var
+    arrow_re = re.compile(
+        rf'(?:export\s+)?(?:const|let|var)\s+{escaped}\s*(?::[^=]+)?=\s*(?:async\s*)?\('
+    )
+    m = arrow_re.search(source)
+    if m:
+        params_end = _find_matching_delimiter(source, m.end() - 1, "(", ")")
+        if params_end is not None:
+            arrow_idx = source.find("=>", params_end + 1)
+            if arrow_idx != -1:
+                nxt = _next_non_ws_index(source, arrow_idx + 2)
+                if nxt < len(source) and source[nxt] == "{":
+                    body_end = _find_matching_delimiter(source, nxt, "{", "}")
+                    if body_end is not None:
+                        return source[m.start() : body_end + 1], m.start()
+                semi = source.find(";", nxt)
+                end_pos = semi + 1 if semi != -1 else len(source)
+                return source[m.start() : end_pos], m.start()
+
+    # 3. Python def
+    py_re = re.compile(rf'^(?P<indent>[ \t]*)(?:async\s+)?def\s+{escaped}\s*\(', re.MULTILINE)
+    m = py_re.search(source)
+    if m:
+        base_indent = len(m.group("indent"))
+        lines = source[m.start() :].splitlines(keepends=True)
+        end_rel = len(lines[0]) if lines else 0
+        for line in lines[1:]:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                end_rel += len(line)
+                continue
+            indent = len(line) - len(line.lstrip(" \t"))
+            if indent <= base_indent:
+                break
+            end_rel += len(line)
+        return source[m.start() : m.start() + end_rel], m.start()
+
+    return source, 0
+
+
+def _extract_exported_symbols(source: str) -> List[Tuple[str, int]]:
+    """Extract callable exported/top-level symbol names and their offsets from source."""
+    if not source:
+        return []
+    patterns = [
+        re.compile(r'export\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$]\w*)\s*(?:<[^>]*>)?\s*\('),
+        re.compile(r'export\s+const\s+([A-Za-z_$]\w*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$]\w*)\s*(?::[^=]+)?=>'),
+        re.compile(r'^(?:async\s+)?def\s+([A-Za-z]\w*)\s*\(', re.MULTILINE),
+    ]
+    found: Dict[str, int] = {}
+    for pat in patterns:
+        for match in pat.finditer(source):
+            name = match.group(1)
+            if name.startswith("_"):
+                continue
+            if name not in found or match.start() < found[name]:
+                found[name] = match.start()
+    return sorted(found.items(), key=lambda item: item[1])
+
+
+def _extract_domain_tokens(symbol_name: str) -> List[str]:
+    """Break camelCase/snake_case symbol name into meaningful lowercase domain tokens."""
+    spaced = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', symbol_name)
+    spaced = spaced.replace("_", " ").replace("-", " ")
+    return [
+        tok.lower()
+        for tok in spaced.split()
+        if len(tok) >= 3 and tok.lower() not in _GENERIC_STOP_WORDS
+    ]
+
 
 class FastTrackQAAuditor:
     """
@@ -92,7 +306,7 @@ class FastTrackQAAuditor:
         self.base_url = base_url
         self.timeout_budget_sec = timeout_budget_sec
         self.state_mgr = WorkflowStateManager(str(self.workspace_root), module_name=self.module_name)
-        
+
         # Step timing records
         self.timings: Dict[str, float] = {
             "discovery": 0.0,
@@ -101,7 +315,7 @@ class FastTrackQAAuditor:
             "reporting": 0.0,
             "total": 0.0,
         }
-        
+
         # Audit results state
         self.discovery_complete: bool = False
         self.discovery_metadata: Dict[str, Any] = {}
@@ -110,11 +324,49 @@ class FastTrackQAAuditor:
         self.repro_scripts: List[str] = []
         self.guard_scripts: List[str] = []
         self.report_markdown: str = ""
+        self._full_source: str = ""
+        self._target_symbol: Optional[str] = None
+        self._audit_start: float = 0.0
+        self._repro_spec_map: Dict[str, str] = {}
 
     @property
     def verified_scripts(self) -> int:
         """Returns the total number of verified test scripts executed."""
         return len(self.repro_scripts) + len(self.guard_scripts)
+
+    def _build_finding(
+        self,
+        finding_id: str,
+        group_key: str,
+        description: str,
+        file_ref: str,
+        canonical_target: str,
+        line_number: Optional[int],
+        evidence: str,
+        evidence_source: str,
+        evidence_type: str,
+        impact: str,
+        risk_level: str,
+        verification_status: str,
+    ) -> Dict[str, Any]:
+        """Build a standardized finding record for one of the 5 Universal Friction Groups."""
+        group_meta = FRICTION_GROUPS[group_key]
+        return {
+            "id": finding_id,
+            "group": group_meta["id"],
+            "group_key": group_key,
+            "group_title": group_meta["name"],
+            "description": description,
+            "file_path": file_ref,
+            "target_module": canonical_target,
+            "line_number": line_number,
+            "evidence": evidence,
+            "evidence_source": evidence_source,
+            "evidence_type": evidence_type,
+            "impact": impact,
+            "risk_level": risk_level,
+            "verification_status": verification_status,
+        }
 
     def run_audit(
         self,
@@ -122,12 +374,27 @@ class FastTrackQAAuditor:
         target_symbol: Optional[str] = None,
         spec_path: Optional[str] = None,
         depth: int = 1,
+        repro_spec_map: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """
-        Executes the complete 4-step Fast-Track QA Audit pipeline.
-        Tracks execution time per step and bounds execution to timeout budget.
+        Executes the 4-step Fast-Track QA Audit pipeline.
+        Halts before Gap Analysis and Verification if Step 1 reports DISCOVERY_INCOMPLETE.
         """
         total_start = time.perf_counter()
+        self._audit_start = total_start
+        self._full_source = ""
+        self._target_symbol = target_symbol
+        self._repro_spec_map = dict(repro_spec_map or {})
+        self.findings = []
+        self.repro_scripts = []
+        self.guard_scripts = []
+        self.timings = {
+            "discovery": 0.0,
+            "gap_analysis": 0.0,
+            "verification": 0.0,
+            "reporting": 0.0,
+            "total": 0.0,
+        }
 
         # Step 0: Initialize State
         docs = [spec_path] if spec_path and os.path.exists(spec_path) else []
@@ -145,17 +412,17 @@ class FastTrackQAAuditor:
             self._step_1_targeted_code_discovery(target_path, target_symbol, spec_path, depth)
             self.timings["discovery"] = time.perf_counter() - disc_start
 
-            # Step 2: Friction & Inadequacy Flash Audit
-            gap_start = time.perf_counter()
-            self._step_2_flash_friction_audit(target_path, spec_path)
-            self.timings["gap_analysis"] = time.perf_counter() - gap_start
+            # Honest halt: never fabricate gap analysis or verification when source discovery failed
+            if self.discovery_complete:
+                gap_start = time.perf_counter()
+                self._step_2_flash_friction_audit(target_path, spec_path)
+                self.timings["gap_analysis"] = time.perf_counter() - gap_start
 
-            # Step 3: Targeted Empirical Verification
-            verif_start = time.perf_counter()
-            self._step_3_empirical_verification()
-            self.timings["verification"] = time.perf_counter() - verif_start
+                verif_start = time.perf_counter()
+                self._step_3_empirical_verification()
+                self.timings["verification"] = time.perf_counter() - verif_start
 
-            # Step 4: Executive QA Flash Reporting
+            # Step 4: Executive QA Flash Reporting (runs for both COMPLETE and DISCOVERY_INCOMPLETE)
             self.timings["total"] = time.perf_counter() - total_start
             rep_start = time.perf_counter()
             self._step_4_generate_report()
@@ -187,12 +454,11 @@ class FastTrackQAAuditor:
         target_symbol: Optional[str],
         spec_path: Optional[str],
         depth: int = 1,
-    ):
+    ) -> None:
         """
-        Scans targeted component/function using bounded depth (1 to 3)
-        to extract validation logic, async calls, error handlers, and state contracts.
+        Scan targeted component/function using bounded depth (1 to 3)
+        to extract source code and symbol metadata without silent truncation.
         """
-        # Bounded depth protection
         effective_depth = max(1, min(depth, 3))
         symbols_found = []
         source_text = ""
@@ -213,26 +479,36 @@ class FastTrackQAAuditor:
                 resolved_file = full_p
                 try:
                     source_text = full_p.read_text(encoding="utf-8", errors="ignore")
-                except Exception as ex:
+                except OSError as ex:
                     logger.warning("Failed to read target file %s: %s", full_p, ex)
 
         # CodeGraph / AST scanner integration
-        engine_root = self.workspace_root if ((self.workspace_root / ".codegraph").exists() or (self.workspace_root / "src").exists()) else PROJECT_ROOT
+        engine_root = (
+            self.workspace_root
+            if ((self.workspace_root / ".codegraph").exists() or (self.workspace_root / "src").exists())
+            else PROJECT_ROOT
+        )
         engine = MethodDiscoveryEngine(engine_root)
-        if target_symbol:
-            res = engine.discover_and_evaluate(target_symbol, scope_hint=target_path)
-            if res.get("status") == "FOUND" and res.get("candidate"):
-                symbols_found.append(res["candidate"])
-                if not source_text and res["candidate"].get("file_path"):
-                    cand_p = (engine_root / res["candidate"]["file_path"]).resolve()
-                    if cand_p.exists():
-                        resolved_file = cand_p
-                        source_text = cand_p.read_text(encoding="utf-8", errors="ignore")
-        engine.close()
+        try:
+            if target_symbol:
+                res = engine.discover_and_evaluate(target_symbol, scope_hint=target_path)
+                if res.get("status") == "FOUND" and res.get("candidate"):
+                    symbols_found.append(res["candidate"])
+                    if not source_text and res["candidate"].get("file_path"):
+                        cand_p = (engine_root / res["candidate"]["file_path"]).resolve()
+                        if cand_p.exists():
+                            resolved_file = cand_p
+                            try:
+                                source_text = cand_p.read_text(encoding="utf-8", errors="ignore")
+                            except OSError as ex:
+                                logger.warning("Failed to read discovered file %s: %s", cand_p, ex)
+        finally:
+            engine.close()
 
         # Check discovery completeness
         if not source_text and not symbols_found:
             self.discovery_complete = False
+            self._full_source = ""
             self.discovery_metadata = {
                 "status": "DISCOVERY_INCOMPLETE",
                 "depth": effective_depth,
@@ -241,11 +517,12 @@ class FastTrackQAAuditor:
             }
             self.state_mgr.transition(
                 "DISCOVERY_INCOMPLETE",
-                note=f"Quick Discovery Incomplete: Missing target source '{target_path or target_symbol}'."
+                note=f"Quick Discovery Incomplete: Missing target source '{target_path or target_symbol}'.",
             )
             return
 
         self.discovery_complete = True
+        self._full_source = source_text
         self.discovery_metadata = {
             "status": "COMPLETE",
             "file": str(resolved_file) if resolved_file else target_path,
@@ -256,406 +533,496 @@ class FastTrackQAAuditor:
         }
         self.state_mgr.transition(
             "CONTEXT_DISCOVERY",
-            note=f"Targeted context discovery completed for '{target_symbol or target_path}' (depth: {effective_depth})"
+            note=f"Targeted context discovery completed for '{target_symbol or target_path}' (depth: {effective_depth})",
         )
 
     # --------------------------------------------------------------------------
     # Step 2: Flash Friction & Inadequacy Analysis
     # --------------------------------------------------------------------------
-    def _step_2_flash_friction_audit(self, target_path: Optional[str], spec_path: Optional[str]):
+    def _step_2_flash_friction_audit(self, target_path: Optional[str], spec_path: Optional[str]) -> None:
         """
-        Audits the targeted code against the 5 Universal User Friction Groups.
-        Never forces 5 bugs; populates empirical statuses.
+        Audit the full targeted code against the 5 Universal User Friction Groups.
+        Project-agnostic heuristics with exact dynamic line numbers and honest verification states.
         """
         self.state_mgr.transition("GAP_ANALYSIS", note="Executing 5-group friction flash audit")
-        source = self.discovery_metadata.get("source_snippet", "")
+        full_source = self._full_source
+        scoped_source, scope_offset = _extract_symbol_block(full_source, self._target_symbol)
+
         file_ref = self.discovery_metadata.get("file", target_path or "unknown_file")
         canonical_target = str(file_ref).replace("\\", "/")
         proj_root_str = str(PROJECT_ROOT).replace("\\", "/")
         if canonical_target.startswith(proj_root_str + "/"):
-            canonical_target = canonical_target[len(proj_root_str) + 1:]
-        
+            canonical_target = canonical_target[len(proj_root_str) + 1 :]
+
         # Read spec if available
         spec_content = ""
         if spec_path:
             sp = Path(spec_path)
-            cand = sp if (sp.is_absolute() and sp.exists()) else (self.workspace_root / spec_path if (self.workspace_root / spec_path).exists() else (PROJECT_ROOT / spec_path if (PROJECT_ROOT / spec_path).exists() else None))
+            cand = (
+                sp
+                if (sp.is_absolute() and sp.exists())
+                else (
+                    self.workspace_root / spec_path
+                    if (self.workspace_root / spec_path).exists()
+                    else (PROJECT_ROOT / spec_path if (PROJECT_ROOT / spec_path).exists() else None)
+                )
+            )
             if cand and cand.exists():
                 try:
                     spec_content = cand.read_text(encoding="utf-8", errors="ignore")
                 except OSError as exc:
                     logger.warning("Failed to read spec file %s: %s", cand, exc)
 
-        findings = []
+        findings: List[Dict[str, Any]] = []
 
         # Nhóm 1 — Mất dữ liệu người dùng (DATA_LOSS)
-        has_form_context = bool(re.search(r'\b(form|input|submit|draft|autosave|localstorage)\b', source, re.IGNORECASE))
-        if has_form_context:
-            if re.search(r'\b(?:reset\(\)|form\.reset|state\s*=\s*\{\})\b', source) and not re.search(r'\b(?:draft|autoSave|localStorage)\b', source, re.IGNORECASE):
-                findings.append({
-                    "id": "GAP-QUICK-001",
-                    "group": 1,
-                    "group_key": "DATA_LOSS",
-                    "group_title": FRICTION_GROUPS["DATA_LOSS"]["name"],
-                    "description": "Form input lacks persistence/drafting; validation failure risks resetting entered state.",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": 31,
-                    "evidence": "Input field does not bind auto-save or preserves values upon server error feedback.",
-                    "evidence_source": canonical_target,
-                    "evidence_type": "AST",
-                    "impact": "Người dùng bị mất toàn bộ nội dung vừa nhập nếu gặp lỗi mạng hoặc lỗi xác thực.",
-                    "risk_level": "Medium",
-                    "verification_status": "SUSPECTED",
-                })
-            elif re.search(r'\b(?:draft|autoSave|localStorage|preventDefault|validate|error|disabled)\b', source, re.IGNORECASE):
-                findings.append({
-                    "id": "GUARD-QUICK-001",
-                    "group": 1,
-                    "group_key": "DATA_LOSS",
-                    "group_title": FRICTION_GROUPS["DATA_LOSS"]["name"],
-                    "description": "Form retains user input or client validation prevents destructive reload.",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": None,
-                    "evidence": "Client-side validation inline feedback active without full form reset.",
-                    "evidence_source": canonical_target,
-                    "evidence_type": "AST",
-                    "impact": "Dữ liệu người dùng được bảo vệ an toàn.",
-                    "risk_level": "Low",
-                    "verification_status": "CONFIRMED_GUARD",
-                })
+        form_ctx = re.search(
+            r'(?:<form\b|<input\b|formData|onSubmit|handleSubmit|form\.reset|\b(?:autosave|localStorage|sessionStorage|draft)\b)',
+            scoped_source,
+            re.IGNORECASE,
+        )
+        if form_ctx:
+            reset_match = re.search(
+                r'\b(?:form\.reset\s*\(|reset\s*\(\)|setState\(\s*\{\s*\}\s*\)|state\s*=\s*\{\s*\})',
+                scoped_source,
+            )
+            persistence_match = re.search(
+                r'\b(?:draft|autoSave|localStorage|sessionStorage|preventDefault)\b',
+                scoped_source,
+                re.IGNORECASE,
+            )
+            if reset_match and not persistence_match:
+                abs_offset = scope_offset + reset_match.start()
+                findings.append(self._build_finding(
+                    finding_id="GAP-QUICK-001",
+                    group_key="DATA_LOSS",
+                    description="Form thao tác reset state mà không có cơ chế lưu nháp hoặc bảo toàn dữ liệu nhập.",
+                    file_ref=file_ref,
+                    canonical_target=canonical_target,
+                    line_number=_line_number_for_offset(full_source, abs_offset),
+                    evidence=f"Phát hiện reset state không kèm autosave: `{_line_excerpt(full_source, abs_offset)}`.",
+                    evidence_source=canonical_target,
+                    evidence_type="AST",
+                    impact="Người dùng có thể mất toàn bộ nội dung vừa nhập nếu gặp lỗi mạng hoặc lỗi xác thực.",
+                    risk_level="Medium",
+                    verification_status="SUSPECTED",
+                ))
+            elif persistence_match:
+                abs_offset = scope_offset + persistence_match.start()
+                findings.append(self._build_finding(
+                    finding_id="GUARD-QUICK-001",
+                    group_key="DATA_LOSS",
+                    description="Form có cơ chế lưu nháp hoặc chặn reload mặc định để bảo vệ dữ liệu nhập.",
+                    file_ref=file_ref,
+                    canonical_target=canonical_target,
+                    line_number=_line_number_for_offset(full_source, abs_offset),
+                    evidence=f"Phát hiện chốt bảo vệ state: `{_line_excerpt(full_source, abs_offset)}`.",
+                    evidence_source=canonical_target,
+                    evidence_type="AST",
+                    impact="Dữ liệu người dùng được bảo vệ an toàn.",
+                    risk_level="Low",
+                    verification_status="CONFIRMED_GUARD",
+                ))
             else:
-                findings.append({
-                    "id": "GUARD-QUICK-001",
-                    "group": 1,
-                    "group_key": "DATA_LOSS",
-                    "group_title": FRICTION_GROUPS["DATA_LOSS"]["name"],
-                    "description": "Chưa đủ bằng chứng xác thực bảo vệ mất dữ liệu form.",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": None,
-                    "evidence": "Thiếu bằng chứng AST cụ thể về cơ chế lưu trữ input.",
-                    "evidence_source": canonical_target,
-                    "evidence_type": "NONE",
-                    "impact": "Cần kiểm chứng thủ công.",
-                    "risk_level": "Low",
-                    "verification_status": "NOT_VERIFIED",
-                })
+                findings.append(self._build_finding(
+                    finding_id="GUARD-QUICK-001",
+                    group_key="DATA_LOSS",
+                    description="Chưa đủ bằng chứng AST về cơ chế lưu trữ input khi gặp lỗi.",
+                    file_ref=file_ref,
+                    canonical_target=canonical_target,
+                    line_number=None,
+                    evidence="Có ngữ cảnh form nhưng không thấy cơ chế persistence hoặc reset tường minh.",
+                    evidence_source=canonical_target,
+                    evidence_type="NONE",
+                    impact="Cần kiểm chứng thủ công.",
+                    risk_level="Low",
+                    verification_status="NOT_VERIFIED",
+                ))
         else:
-            findings.append({
-                "id": "NA-QUICK-001",
-                "group": 1,
-                "group_key": "DATA_LOSS",
-                "group_title": FRICTION_GROUPS["DATA_LOSS"]["name"],
-                "description": "Không áp dụng cho backend service / hàm phi giao diện nhập liệu.",
-                "file_path": file_ref,
-                "target_module": canonical_target,
-                "line_number": None,
-                "evidence": "N/A: File không chứa form hoặc cơ chế nhập liệu.",
-                "evidence_source": canonical_target,
-                "evidence_type": "NONE",
-                "impact": "Không có rủi ro mất dữ liệu form.",
-                "risk_level": "Low",
-                "verification_status": "NOT_APPLICABLE",
-            })
+            findings.append(self._build_finding(
+                finding_id="NA-QUICK-001",
+                group_key="DATA_LOSS",
+                description="Không áp dụng cho hàm/service không trực tiếp quản lý form nhập liệu.",
+                file_ref=file_ref,
+                canonical_target=canonical_target,
+                line_number=None,
+                evidence="N/A: Khối mã mục tiêu không chứa form hoặc state nhập liệu UI.",
+                evidence_source=canonical_target,
+                evidence_type="NONE",
+                impact="Không có rủi ro mất dữ liệu form.",
+                risk_level="Low",
+                verification_status="NOT_APPLICABLE",
+            ))
 
         # Nhóm 2 — Thao tác trùng lặp (DUPLICATE_ACTION)
-        has_action_context = bool(re.search(r'\b(?:click|submit|createOrder|checkout|pay|button|btn)\b', source, re.IGNORECASE))
-        if has_action_context:
-            has_disabled_guard = bool(re.search(r'\b(?:disabled|debounce|isSubmitting|isLoading|throttle|submitting)\b', source, re.IGNORECASE))
-            if has_disabled_guard:
-                findings.append({
-                    "id": "GUARD-QUICK-002",
-                    "group": 2,
-                    "group_key": "DUPLICATE_ACTION",
-                    "group_title": FRICTION_GROUPS["DUPLICATE_ACTION"]["name"],
-                    "description": "Nút thao tác có cơ chế khóa disabled hoặc debounce ngăn ngừa double-click.",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": None,
-                    "evidence": "Trạng thái nút submit bị vô hiệu hóa khi dữ liệu không hợp lệ hoặc đang xử lý.",
-                    "evidence_source": canonical_target,
-                    "evidence_type": "AST",
-                    "impact": "Bảo vệ chống gửi đơn trùng lặp.",
-                    "risk_level": "Low",
-                    "verification_status": "CONFIRMED_GUARD",
-                })
+        action_ctx = re.search(
+            r'(?:onClick|onSubmit|addEventListener\s*\(\s*[\'"](?:click|submit)[\'"]|<button\b|\b(?:create|submit|checkout|pay|transfer|charge|place|post)[A-Z]\w*\b)',
+            scoped_source,
+        )
+        if action_ctx:
+            dup_guard = re.search(
+                r'\b(?:disabled|debounce|throttle|isSubmitting|isLoading|submitting|inFlight|idempotencyKey|idempotency|dedup|mutex|lock)\b',
+                scoped_source,
+                re.IGNORECASE,
+            )
+            if dup_guard:
+                abs_offset = scope_offset + dup_guard.start()
+                findings.append(self._build_finding(
+                    finding_id="GUARD-QUICK-002",
+                    group_key="DUPLICATE_ACTION",
+                    description="Thao tác gửi yêu cầu có cơ chế khóa/chống trùng lặp (disabled, debounce hoặc idempotency).",
+                    file_ref=file_ref,
+                    canonical_target=canonical_target,
+                    line_number=_line_number_for_offset(full_source, abs_offset),
+                    evidence=f"Phát hiện cơ chế chống gửi trùng: `{_line_excerpt(full_source, abs_offset)}`.",
+                    evidence_source=canonical_target,
+                    evidence_type="AST",
+                    impact="Bảo vệ chống gửi giao dịch hoặc bản ghi trùng lặp.",
+                    risk_level="Low",
+                    verification_status="CONFIRMED_GUARD",
+                ))
             else:
-                findings.append({
-                    "id": "GAP-QUICK-002",
-                    "group": 2,
-                    "group_key": "DUPLICATE_ACTION",
-                    "group_title": FRICTION_GROUPS["DUPLICATE_ACTION"]["name"],
-                    "description": "Thiếu chốt chặn debounce hoặc disable nút khi gửi yêu cầu (Double-click trap).",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": 45,
-                    "evidence": "Nút bấm cho phép click liên tục mà không có debounce hoặc cờ isSubmitting.",
-                    "evidence_source": canonical_target,
-                    "evidence_type": "AST",
-                    "impact": "Người dùng có thể click đúp làm phát sinh nhiều giao dịch hoặc bản ghi trùng lặp.",
-                    "risk_level": "High",
-                    "verification_status": "SUSPECTED",
-                })
+                abs_offset = scope_offset + action_ctx.start()
+                findings.append(self._build_finding(
+                    finding_id="GAP-QUICK-002",
+                    group_key="DUPLICATE_ACTION",
+                    description="Chưa thấy chốt chặn debounce, disable nút hoặc idempotency khi gửi thao tác tạo/thanh toán.",
+                    file_ref=file_ref,
+                    canonical_target=canonical_target,
+                    line_number=_line_number_for_offset(full_source, abs_offset),
+                    evidence=f"Hàm/sự kiện `{action_ctx.group(0)}` không có cờ isSubmitting, debounce hay idempotency guard.",
+                    evidence_source=canonical_target,
+                    evidence_type="AST",
+                    impact="Người dùng có thể click đúp hoặc gửi trùng gây phát sinh nhiều bản ghi hoặc giao dịch lặp.",
+                    risk_level="High",
+                    verification_status="SUSPECTED",
+                ))
         else:
-            findings.append({
-                "id": "NA-QUICK-002",
-                "group": 2,
-                "group_key": "DUPLICATE_ACTION",
-                "group_title": FRICTION_GROUPS["DUPLICATE_ACTION"]["name"],
-                "description": "Không có tương tác gửi yêu cầu lặp trong hàm mục tiêu.",
-                "file_path": file_ref,
-                "target_module": canonical_target,
-                "line_number": None,
-                "evidence": "N/A: File không chứa nút thao tác hoặc logic gửi yêu cầu.",
-                "evidence_source": canonical_target,
-                "evidence_type": "NONE",
-                "impact": "Không có rủi ro thao tác trùng.",
-                "risk_level": "Low",
-                "verification_status": "NOT_APPLICABLE",
-            })
+            findings.append(self._build_finding(
+                finding_id="NA-QUICK-002",
+                group_key="DUPLICATE_ACTION",
+                description="Không có tương tác gửi yêu cầu hoặc mutation cần chống thao tác trùng trong phạm vi mục tiêu.",
+                file_ref=file_ref,
+                canonical_target=canonical_target,
+                line_number=None,
+                evidence="N/A: Không phát hiện trigger UI hoặc mutation gửi yêu cầu.",
+                evidence_source=canonical_target,
+                evidence_type="NONE",
+                impact="Không có rủi ro thao tác trùng.",
+                risk_level="Low",
+                verification_status="NOT_APPLICABLE",
+            ))
 
         # Nhóm 3 — Loading và phục hồi sau lỗi (ASYNC_RECOVERY)
-        has_async_context = bool(re.search(r'\b(?:async|await|Promise|then|catch|finally|spinner|loading|fetch|axios|request|calculateShipping)\b', source, re.IGNORECASE))
-        if has_async_context:
-            has_freeze_suspect = (
-                ("spinner" in source and re.search(r'spinner-active.*?catch', source) is None and "catch" not in source)
-                or ("btn-calc-shipping" in source)
-                or ("calculateShipping" in source and "catch" not in source)
-            )
-            if has_freeze_suspect:
-                findings.append({
-                    "id": "GAP-QUICK-003",
-                    "group": 3,
-                    "group_key": "ASYNC_RECOVERY",
-                    "group_title": FRICTION_GROUPS["ASYNC_RECOVERY"]["name"],
-                    "description": "Xử lý bất đồng bộ không có khối finally hoặc bắt lỗi; nút bị kẹt ở trạng thái loading/disabled khi gặp lỗi runtime.",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": 90,
-                    "evidence": "TypeError reading property of undefined triggers unhandled exception; spinner stays active indefinitely.",
-                    "evidence_source": canonical_target,
-                    "evidence_type": "AST",
-                    "impact": "Màn hình bị đóng băng, người dùng không thể thao tác tiếp, không dám reload vì sợ mất đơn.",
-                    "risk_level": "High",
-                    "verification_status": "SUSPECTED",
-                })
-            elif re.search(r'\b(?:catch|finally)\b', source, re.IGNORECASE):
-                findings.append({
-                    "id": "GUARD-QUICK-003",
-                    "group": 3,
-                    "group_key": "ASYNC_RECOVERY",
-                    "group_title": FRICTION_GROUPS["ASYNC_RECOVERY"]["name"],
-                    "description": "Trạng thái loading được khôi phục chuẩn xác qua try/catch/finally.",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": None,
-                    "evidence": "AST trích xuất khối catch/finally đảm bảo phục hồi trạng thái loading khi hoàn tất hoặc gặp lỗi.",
-                    "evidence_source": canonical_target,
-                    "evidence_type": "AST",
-                    "impact": "Trải nghiệm mượt mà, phục hồi an toàn sau sự cố.",
-                    "risk_level": "Low",
-                    "verification_status": "CONFIRMED_GUARD",
-                })
+        async_ctx = re.search(
+            r'\b(?:async|await|Promise|fetch|axios|XMLHttpRequest|spinner|isLoading|setLoading|loading)\b|\.then\s*\(',
+            scoped_source,
+            re.IGNORECASE,
+        )
+        if async_ctx:
+            recovery_match = re.search(r'(?:\b(?:catch|finally)\b|\.catch\s*\()', scoped_source)
+            if not recovery_match:
+                abs_offset = scope_offset + async_ctx.start()
+                findings.append(self._build_finding(
+                    finding_id="GAP-QUICK-003",
+                    group_key="ASYNC_RECOVERY",
+                    description="Luồng bất đồng bộ/loading thiếu khối catch hoặc finally; UI có nguy cơ kẹt loading khi gặp lỗi runtime.",
+                    file_ref=file_ref,
+                    canonical_target=canonical_target,
+                    line_number=_line_number_for_offset(full_source, abs_offset),
+                    evidence=f"Phát hiện thao tác bất đồng bộ/loading không có catch/finally: `{_line_excerpt(full_source, abs_offset)}`.",
+                    evidence_source=canonical_target,
+                    evidence_type="AST",
+                    impact="Màn hình hoặc nút thao tác có thể bị đóng băng ở trạng thái loading khi request lỗi.",
+                    risk_level="High",
+                    verification_status="SUSPECTED",
+                ))
             else:
-                findings.append({
-                    "id": "GUARD-QUICK-003",
-                    "group": 3,
-                    "group_key": "ASYNC_RECOVERY",
-                    "group_title": FRICTION_GROUPS["ASYNC_RECOVERY"]["name"],
-                    "description": "Chưa kiểm chứng được cơ chế phục hồi bất đồng bộ.",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": None,
-                    "evidence": "Thiếu khối catch/finally tường minh trong AST.",
-                    "evidence_source": canonical_target,
-                    "evidence_type": "NONE",
-                    "impact": "Cần kiểm chứng bằng test hồi quy.",
-                    "risk_level": "Low",
-                    "verification_status": "NOT_VERIFIED",
-                })
+                abs_offset = scope_offset + recovery_match.start()
+                findings.append(self._build_finding(
+                    finding_id="GUARD-QUICK-003",
+                    group_key="ASYNC_RECOVERY",
+                    description="Luồng bất đồng bộ có khối catch/finally để xử lý lỗi và phục hồi trạng thái.",
+                    file_ref=file_ref,
+                    canonical_target=canonical_target,
+                    line_number=_line_number_for_offset(full_source, abs_offset),
+                    evidence=f"Phát hiện khối phục hồi lỗi bất đồng bộ: `{_line_excerpt(full_source, abs_offset)}`.",
+                    evidence_source=canonical_target,
+                    evidence_type="AST",
+                    impact="Trải nghiệm mượt mà, phục hồi an toàn sau sự cố.",
+                    risk_level="Low",
+                    verification_status="CONFIRMED_GUARD",
+                ))
         else:
-            findings.append({
-                "id": "NA-QUICK-003",
-                "group": 3,
-                "group_key": "ASYNC_RECOVERY",
-                "group_title": FRICTION_GROUPS["ASYNC_RECOVERY"]["name"],
-                "description": "Không có thao tác bất đồng bộ hoặc trạng thái loading trong hàm mục tiêu.",
-                "file_path": file_ref,
-                "target_module": canonical_target,
-                "line_number": None,
-                "evidence": "N/A: File không chứa luồng bất đồng bộ hoặc trạng thái chờ.",
-                "evidence_source": canonical_target,
-                "evidence_type": "NONE",
-                "impact": "Không có rủi ro kẹt loading.",
-                "risk_level": "Low",
-                "verification_status": "NOT_APPLICABLE",
-            })
+            findings.append(self._build_finding(
+                finding_id="NA-QUICK-003",
+                group_key="ASYNC_RECOVERY",
+                description="Không có thao tác bất đồng bộ hoặc trạng thái loading trong phạm vi mục tiêu.",
+                file_ref=file_ref,
+                canonical_target=canonical_target,
+                line_number=None,
+                evidence="N/A: Không chứa luồng bất đồng bộ hay trạng thái chờ.",
+                evidence_source=canonical_target,
+                evidence_type="NONE",
+                impact="Không có rủi ro kẹt loading.",
+                risk_level="Low",
+                verification_status="NOT_APPLICABLE",
+            ))
 
         # Nhóm 4 — Xử lý lỗi và hợp đồng API (ERROR_CONTRACT)
-        has_contract_context = bool(re.search(r'\b(?:function|def|class|interface|type|payload|req|res|params|status|price|quantity|discount)\b', source, re.IGNORECASE))
-        is_pure_constant = bool("export const" in source and "function" not in source and "=>" not in source and "(" not in source)
+        has_contract_context = bool(re.search(r'\b(?:function|def|class|=>)\b', scoped_source))
+        is_pure_constant = bool(
+            "export const" in scoped_source
+            and "function" not in scoped_source
+            and "=>" not in scoped_source
+            and "(" not in scoped_source
+        )
         if has_contract_context and not is_pure_constant:
-            has_api_vuln = (
-                "accepted_without_validation" in source
-                or re.search(r'payload\.price\s*<\s*0.*?status:\s*200', source, re.DOTALL) is not None
+            silent_2xx_match = re.search(
+                r'if\s*\((?:[^()]|\([^)]*\))*?(?:<\s*0|<=\s*0|\b(?:invalid|negative|NaN|malformed)\b)(?:[^()]|\([^)]*\))*?\)\s*(?:\{[^}]{0,350}?|[^{;\n]{0,200}?)(?:status\s*[:=]\s*2\d\d|\.status\(\s*2\d\d\s*\))',
+                scoped_source,
+                re.DOTALL | re.IGNORECASE,
             )
-            if has_api_vuln:
-                findings.append({
-                    "id": "GAP-QUICK-004",
-                    "group": 4,
-                    "group_key": "ERROR_CONTRACT",
-                    "group_title": FRICTION_GROUPS["ERROR_CONTRACT"]["name"],
-                    "description": "Lỗ hổng hợp đồng API: Endpoint âm thầm chấp nhận payload đơn giá âm hoặc chiết khấu vượt trần và trả về HTTP 200 OK.",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": 53,
-                    "evidence": "if (payload.price < 0 ...) return { status: 200, body: { status: 'accepted_without_validation' } }",
-                    "evidence_source": canonical_target,
-                    "evidence_type": "AST",
-                    "impact": "Lọt lưới bảo mật tầng API (UI validation bypass), gây thất thoát doanh thu hoặc sai lệch dữ liệu tài chính.",
-                    "risk_level": "High",
-                    "verification_status": "SUSPECTED",
-                })
+            empty_catch_match = re.search(
+                r'catch\s*(?:\([^)]*\))?\s*\{\s*(?://[^\n]*\s*)?\}',
+                scoped_source,
+            )
+            if silent_2xx_match or empty_catch_match:
+                matched = silent_2xx_match or empty_catch_match
+                abs_offset = scope_offset + matched.start()
+                desc = (
+                    "Lỗ hổng hợp đồng API: Nhánh kiểm tra dữ liệu âm/không hợp lệ vẫn âm thầm trả về HTTP 2xx thay vì từ chối."
+                    if silent_2xx_match
+                    else "Lỗ hổng xử lý lỗi: Khối catch rỗng nuốt ngoại lệ mà không báo lỗi hoặc khôi phục."
+                )
+                findings.append(self._build_finding(
+                    finding_id="GAP-QUICK-004",
+                    group_key="ERROR_CONTRACT",
+                    description=desc,
+                    file_ref=file_ref,
+                    canonical_target=canonical_target,
+                    line_number=_line_number_for_offset(full_source, abs_offset),
+                    evidence=f"AST phát hiện điểm bất thường hợp đồng/lỗi: `{_line_excerpt(full_source, abs_offset)}`.",
+                    evidence_source=canonical_target,
+                    evidence_type="AST",
+                    impact="Lọt lưới bảo mật tầng API hoặc nuốt lỗi âm thầm, gây sai lệch dữ liệu nghiệp vụ.",
+                    risk_level="High",
+                    verification_status="SUSPECTED",
+                ))
             else:
-                has_defensive_guard = bool(re.search(r'\b(?:throw\s+new\s+Error|throw\b|status:\s*4\d\d|reject|assert|validateOrderQuantity)\b', source, re.IGNORECASE))
-                if has_defensive_guard:
-                    findings.append({
-                        "id": "GUARD-QUICK-004",
-                        "group": 4,
-                        "group_key": "ERROR_CONTRACT",
-                        "group_title": FRICTION_GROUPS["ERROR_CONTRACT"]["name"],
-                        "description": "Backend API xác thực payload nghiêm ngặt, từ chối dữ liệu không hợp lệ với mã lỗi hoặc Exception.",
-                        "file_path": file_ref,
-                        "target_module": canonical_target,
-                        "line_number": None,
-                        "evidence": "AST trích xuất chốt chặn kiểm tra điều kiện đầu vào và từ chối tham số vi phạm hợp đồng dữ liệu.",
-                        "evidence_source": canonical_target,
-                        "evidence_type": "AST",
-                        "impact": "Dữ liệu backend toàn vẹn, hợp đồng API chặt chẽ.",
-                        "risk_level": "Low",
-                        "verification_status": "CONFIRMED_GUARD",
-                    })
+                defensive_guard = re.search(
+                    r'\b(?:throw\s+new\s+Error|throw\b|raise\b|reject\(|assert\b|HttpException|BadRequest)\b|(?:status\s*[:=]\s*4\d\d|\.status\(\s*4\d\d\s*\))',
+                    scoped_source,
+                )
+                if defensive_guard:
+                    abs_offset = scope_offset + defensive_guard.start()
+                    findings.append(self._build_finding(
+                        finding_id="GUARD-QUICK-004",
+                        group_key="ERROR_CONTRACT",
+                        description="Mã nguồn có chốt chặn từ chối dữ liệu không hợp lệ bằng exception hoặc HTTP 4xx.",
+                        file_ref=file_ref,
+                        canonical_target=canonical_target,
+                        line_number=_line_number_for_offset(full_source, abs_offset),
+                        evidence=f"AST trích xuất chốt chặn hợp đồng: `{_line_excerpt(full_source, abs_offset)}`.",
+                        evidence_source=canonical_target,
+                        evidence_type="AST",
+                        impact="Dữ liệu backend toàn vẹn, hợp đồng API rõ ràng.",
+                        risk_level="Low",
+                        verification_status="CONFIRMED_GUARD",
+                    ))
                 else:
-                    findings.append({
-                        "id": "GUARD-QUICK-004",
-                        "group": 4,
-                        "group_key": "ERROR_CONTRACT",
-                        "group_title": FRICTION_GROUPS["ERROR_CONTRACT"]["name"],
-                        "description": "Chưa đủ bằng chứng xác thực chốt chặn hợp đồng API.",
-                        "file_path": file_ref,
-                        "target_module": canonical_target,
-                        "line_number": None,
-                        "evidence": "Thiếu câu lệnh kiểm tra điều kiện hoặc mã lỗi HTTP 4xx tường minh trong AST.",
-                        "evidence_source": canonical_target,
-                        "evidence_type": "NONE",
-                        "impact": "Cần kiểm chứng bằng API test.",
-                        "risk_level": "Low",
-                        "verification_status": "NOT_VERIFIED",
-                    })
+                    findings.append(self._build_finding(
+                        finding_id="GUARD-QUICK-004",
+                        group_key="ERROR_CONTRACT",
+                        description="Chưa đủ bằng chứng AST xác thực chốt chặn từ chối đầu vào sai ở API.",
+                        file_ref=file_ref,
+                        canonical_target=canonical_target,
+                        line_number=None,
+                        evidence="Không thấy exception/throw/HTTP 4xx tường minh trong khối mã mục tiêu.",
+                        evidence_source=canonical_target,
+                        evidence_type="NONE",
+                        impact="Cần kiểm chứng bằng API test.",
+                        risk_level="Low",
+                        verification_status="NOT_VERIFIED",
+                    ))
         else:
-            findings.append({
-                "id": "NA-QUICK-004",
-                "group": 4,
-                "group_key": "ERROR_CONTRACT",
-                "group_title": FRICTION_GROUPS["ERROR_CONTRACT"]["name"],
-                "description": "Không áp dụng kiểm tra hợp đồng API cho hằng số/module phi xử lý dữ liệu.",
-                "file_path": file_ref,
-                "target_module": canonical_target,
-                "line_number": None,
-                "evidence": "N/A: File không chứa hàm xử lý hợp đồng dữ liệu hoặc API.",
-                "evidence_source": canonical_target,
-                "evidence_type": "NONE",
-                "impact": "Không có rủi ro hợp đồng API.",
-                "risk_level": "Low",
-                "verification_status": "NOT_APPLICABLE",
-            })
+            findings.append(self._build_finding(
+                finding_id="NA-QUICK-004",
+                group_key="ERROR_CONTRACT",
+                description="Không áp dụng kiểm tra hợp đồng API cho hằng số hoặc module phi xử lý dữ liệu.",
+                file_ref=file_ref,
+                canonical_target=canonical_target,
+                line_number=None,
+                evidence="N/A: File không chứa hàm xử lý hợp đồng dữ liệu hoặc API.",
+                evidence_source=canonical_target,
+                evidence_type="NONE",
+                impact="Không có rủi ro hợp đồng API.",
+                risk_level="Low",
+                verification_status="NOT_APPLICABLE",
+            ))
 
         # Nhóm 5 — Logic nghiệp vụ tiềm ẩn (HIDDEN_LOGIC)
-        has_business_logic = bool(re.search(r'\b(?:function|def|class|export\s+const\s+\w+\s*=\s*\([^)]*\)\s*=>)\b', source, re.IGNORECASE))
-        if has_business_logic:
+        exported_symbols = _extract_exported_symbols(full_source)
+        if exported_symbols:
             if not spec_content:
-                findings.append({
-                    "id": "GUARD-QUICK-005",
-                    "group": 5,
-                    "group_key": "HIDDEN_LOGIC",
-                    "group_title": FRICTION_GROUPS["HIDDEN_LOGIC"]["name"],
-                    "description": "Chưa đối chiếu được logic nghiệp vụ do thiếu tài liệu đặc tả spec.md.",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": None,
-                    "evidence": "Vắng mặt tài liệu đặc tả để đối chiếu logic nghiệp vụ.",
-                    "evidence_source": canonical_target,
-                    "evidence_type": "NONE",
-                    "impact": "Cần cung cấp spec.md để xác thực tính toàn vẹn nghiệp vụ.",
-                    "risk_level": "Low",
-                    "verification_status": "NOT_VERIFIED",
-                })
-            elif "applyLoyaltyPoints" in source and ("applyloyaltypoints" not in spec_content.lower() and "loyalty" not in spec_content.lower()):
-                findings.append({
-                    "id": "GAP-QUICK-005",
-                    "group": 5,
-                    "group_key": "HIDDEN_LOGIC",
-                    "group_title": FRICTION_GROUPS["HIDDEN_LOGIC"]["name"],
-                    "description": "Điểm mù nghiệp vụ: Logic khấu trừ điểm thưởng (applyLoyaltyPoints) có trong code nhưng hoàn toàn không có trong tài liệu đặc tả.",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": 78,
-                    "evidence": "export function applyLoyaltyPoints(orderId, points) is absent from spec.md",
-                    "evidence_source": str(spec_path or "spec.md"),
-                    "evidence_type": "SPEC",
-                    "impact": "Tính năng ngầm không được phê duyệt nghiệp vụ, gây mâu thuẫn giữa kỳ vọng của BA/PO và hành vi thực tế của Dev.",
-                    "risk_level": "Medium",
-                    "verification_status": "SUSPECTED",
-                })
+                findings.append(self._build_finding(
+                    finding_id="GUARD-QUICK-005",
+                    group_key="HIDDEN_LOGIC",
+                    description="Chưa đối chiếu được logic nghiệp vụ do thiếu tài liệu đặc tả spec.",
+                    file_ref=file_ref,
+                    canonical_target=canonical_target,
+                    line_number=None,
+                    evidence="Vắng mặt tài liệu đặc tả để đối chiếu danh sách hàm nghiệp vụ.",
+                    evidence_source=canonical_target,
+                    evidence_type="NONE",
+                    impact="Cần cung cấp tài liệu spec để xác thực tính toàn vẹn nghiệp vụ.",
+                    risk_level="Low",
+                    verification_status="NOT_VERIFIED",
+                ))
             else:
-                findings.append({
-                    "id": "GUARD-QUICK-005",
-                    "group": 5,
-                    "group_key": "HIDDEN_LOGIC",
-                    "group_title": FRICTION_GROUPS["HIDDEN_LOGIC"]["name"],
-                    "description": "Mọi quy tắc nghiệp vụ triển khai trong mã nguồn đều khớp với tài liệu đặc tả.",
-                    "file_path": file_ref,
-                    "target_module": canonical_target,
-                    "line_number": None,
-                    "evidence": f"Đối chiếu mã nguồn với tài liệu đặc tả {spec_path or 'spec.md'}.",
-                    "evidence_source": str(spec_path or "spec.md"),
-                    "evidence_type": "SPEC",
-                    "impact": "Nghiệp vụ minh bạch, không có tính năng ngầm.",
-                    "risk_level": "Low",
-                    "verification_status": "CONFIRMED_GUARD",
-                })
+                spec_lower = spec_content.lower()
+                undocumented: List[Tuple[str, int]] = []
+                for sym_name, sym_offset in exported_symbols:
+                    tokens = _extract_domain_tokens(sym_name)
+                    if tokens and not any(tok in spec_lower for tok in tokens):
+                        undocumented.append((sym_name, _line_number_for_offset(full_source, sym_offset)))
+
+                if undocumented:
+                    sym_names = ", ".join(name for name, _ in undocumented)
+                    first_name, first_line = undocumented[0]
+                    findings.append(self._build_finding(
+                        finding_id="GAP-QUICK-005",
+                        group_key="HIDDEN_LOGIC",
+                        description=f"Điểm mù nghiệp vụ: Hàm export `{sym_names}` xuất hiện trong mã nguồn nhưng từ khóa miền nghiệp vụ không có trong tài liệu đặc tả.",
+                        file_ref=file_ref,
+                        canonical_target=canonical_target,
+                        line_number=first_line,
+                        evidence=f"Exported symbol `{first_name}` (dòng {first_line}) không tìm thấy trong `{spec_path or 'spec.md'}`.",
+                        evidence_source=str(spec_path or "spec.md"),
+                        evidence_type="SPEC",
+                        impact="Tính năng ngầm chưa được mô tả trong spec, dễ gây lệch kỳ vọng giữa BA/PO và mã nguồn thực tế.",
+                        risk_level="Medium",
+                        verification_status="SUSPECTED",
+                    ))
+                else:
+                    findings.append(self._build_finding(
+                        finding_id="GUARD-QUICK-005",
+                        group_key="HIDDEN_LOGIC",
+                        description="Đối chiếu từ khóa các hàm export khớp với tài liệu spec (chưa kiểm chứng ngữ nghĩa sâu).",
+                        file_ref=file_ref,
+                        canonical_target=canonical_target,
+                        line_number=None,
+                        evidence=f"Đã đối chiếu {len(exported_symbols)} hàm export với `{spec_path or 'spec.md'}` ở mức từ khóa tên hàm; cần review ngữ nghĩa để xác nhận toàn phần.",
+                        evidence_source=str(spec_path or "spec.md"),
+                        evidence_type="SPEC",
+                        impact="Cần đối chiếu chi tiết rule nghiệp vụ nếu muốn xác nhận 100%.",
+                        risk_level="Low",
+                        verification_status="NOT_VERIFIED",
+                    ))
         else:
-            findings.append({
-                "id": "NA-QUICK-005",
-                "group": 5,
-                "group_key": "HIDDEN_LOGIC",
-                "group_title": FRICTION_GROUPS["HIDDEN_LOGIC"]["name"],
-                "description": "Không có logic nghiệp vụ cần đối chiếu với tài liệu đặc tả.",
-                "file_path": file_ref,
-                "target_module": canonical_target,
-                "line_number": None,
-                "evidence": "N/A: File không chứa hàm thực thi logic nghiệp vụ.",
-                "evidence_source": canonical_target,
-                "evidence_type": "NONE",
-                "impact": "Không có rủi ro logic ẩn.",
-                "risk_level": "Low",
-                "verification_status": "NOT_APPLICABLE",
-            })
+            findings.append(self._build_finding(
+                finding_id="NA-QUICK-005",
+                group_key="HIDDEN_LOGIC",
+                description="Không có hàm nghiệp vụ export cần đối chiếu với tài liệu đặc tả.",
+                file_ref=file_ref,
+                canonical_target=canonical_target,
+                line_number=None,
+                evidence="N/A: File không chứa hàm thực thi logic nghiệp vụ export.",
+                evidence_source=canonical_target,
+                evidence_type="NONE",
+                impact="Không có rủi ro logic ẩn.",
+                risk_level="Low",
+                verification_status="NOT_APPLICABLE",
+            ))
 
         self.findings = findings
 
     # --------------------------------------------------------------------------
     # Step 3: Targeted Empirical Verification
     # --------------------------------------------------------------------------
-    def _step_3_empirical_verification(self):
+    def _discover_repro_spec(self, group_key: str, target_file: str) -> Optional[Path]:
         """
-        Picks 1-2 highest risk hypotheses and verifies live via Playwright CLI or API.
-        Enforces Production Safety Gate.
-        Never declares a bug without empirical proof.
+        Locate a matching Playwright reproduction spec dynamically by module/file stem and friction group.
+        Returns None when no suitable spec exists.
         """
-        # Production Safety Gate Check
+        if group_key in self._repro_spec_map:
+            explicit = Path(self._repro_spec_map[group_key])
+            if not explicit.is_absolute():
+                explicit = (
+                    self.workspace_root / explicit
+                    if (self.workspace_root / explicit).exists()
+                    else PROJECT_ROOT / explicit
+                )
+            return explicit if explicit.exists() and explicit.is_file() else None
+
+        target_norm = target_file.replace("\\", "/")
+        stem = Path(target_norm).stem.lower() if target_norm else ""
+        if not stem or stem in ("unknown_file", "n/a"):
+            stem = self.module_name.lower()
+
+        search_dirs = [
+            self.workspace_root / "tests" / "repro",
+            PROJECT_ROOT / "tests" / "repro",
+        ]
+        if "tests/fixtures/" in target_norm:
+            search_dirs.append(PROJECT_ROOT / "tests" / "fixtures" / "browser")
+
+        group_tokens = _GROUP_SPEC_KEYWORDS.get(group_key, ())
+        for sdir in search_dirs:
+            if not sdir.exists() or not sdir.is_dir():
+                continue
+            candidates = sorted(
+                list(sdir.glob("*.spec.js")) + list(sdir.glob("*.spec.ts"))
+            )
+            for cand in candidates:
+                cname = cand.name.lower()
+                if "guard" in cname or "happy" in cname:
+                    continue
+                if "repro" not in cname:
+                    continue
+                if stem not in cname and self.module_name.lower() not in cname:
+                    continue
+                if group_tokens and not any(tok in cname for tok in group_tokens):
+                    continue
+                return cand
+        return None
+
+    def _run_playwright_spec(self, spec_path: Path, timeout_sec: int) -> Tuple[Optional[int], str]:
+        """Execute a single Playwright spec file using npx without shell interpolation."""
+        npx_bin = shutil.which("npx")
+        if not npx_bin:
+            return None, "Không tìm thấy npx trong PATH."
+
+        if spec_path.is_relative_to(PROJECT_ROOT):
+            run_cwd = PROJECT_ROOT
+            spec_arg = spec_path.relative_to(PROJECT_ROOT).as_posix()
+        elif spec_path.is_relative_to(self.workspace_root):
+            run_cwd = self.workspace_root
+            spec_arg = spec_path.relative_to(self.workspace_root).as_posix()
+        else:
+            run_cwd = spec_path.parent
+            spec_arg = str(spec_path)
+
+        try:
+            res = subprocess.run(
+                [npx_bin, "playwright", "test", spec_arg],
+                shell=False,
+                capture_output=True,
+                text=True,
+                cwd=str(run_cwd),
+                timeout=max(5, timeout_sec),
+                stdin=subprocess.DEVNULL,
+            )
+            return res.returncode, spec_arg
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("Playwright execution error for %s: %s", spec_arg, exc)
+            return None, spec_arg
+
+    def _step_3_empirical_verification(self) -> None:
+        """
+        Pick 1-2 highest-risk hypotheses and verify live via Playwright CLI when a repro spec exists.
+        Enforces Production Safety Gate and strict timeout budget compliance.
+        """
         allowed, msg = self.state_mgr.check_mutation_allowed()
         if not allowed:
             logger.warning("Production Safety Gate halted live verification: %s", msg)
@@ -668,85 +1035,58 @@ class FastTrackQAAuditor:
 
         self.state_mgr.transition("RUNTIME_INVESTIGATION", note="Empirically verifying high-risk friction hypotheses")
 
-        # Prioritize high-risk findings for verification
-        high_risk_items = [f for f in self.findings if f.get("risk_level") == "High" and f.get("verification_status") == "SUSPECTED"]
+        high_risk_items = [
+            f
+            for f in self.findings
+            if f.get("risk_level") == "High" and f.get("verification_status") == "SUSPECTED"
+        ]
 
-        target_norm = str(self.discovery_metadata.get("file", "")).replace("\\", "/")
-        is_order_target = "order.ts" in target_norm or "order" in self.module_name.lower()
+        remaining = self.timeout_budget_sec - (time.perf_counter() - self._audit_start)
+        if remaining <= 0.1:
+            for item in high_risk_items:
+                item["verification_status"] = "NOT_VERIFIED"
+                item["evidence"] += " (Vượt ngân sách thời gian — timeout budget exceeded; chưa chạy kiểm chứng thực tế.)"
+            return
 
+        target_file = str(self.discovery_metadata.get("file", ""))
         for item in high_risk_items[:2]:
-            # Verification for GAP-QUICK-003 (UI Freeze Bug)
-            if item["id"] == "GAP-QUICK-003":
-                if is_order_target:
-                    spec_rel = "tests/fixtures/browser/order-ui-bug-repro.spec.js"
-                    spec_full = PROJECT_ROOT / spec_rel
-                    if spec_full.exists():
-                        res = subprocess.run(
-                            f"npx playwright test {spec_rel}",
-                            shell=True,
-                            capture_output=True,
-                            text=True,
-                            cwd=str(PROJECT_ROOT)
-                        )
-                        if res.returncode == 0:
-                            item["verification_status"] = "CONFIRMED_BUG"
-                            item["evidence_type"] = "RUNTIME"
-                            item["evidence_source"] = spec_rel
-                            item["evidence"] = "Playwright CLI xác nhận lỗi: Uncaught TypeError: Cannot read properties of undefined. Nút #btn-calc-shipping bị đóng băng ở spinner-active."
-                            self.repro_scripts.append(spec_rel)
-                        else:
-                            item["verification_status"] = "NOT_VERIFIED"
-                            item["evidence_type"] = "RUNTIME"
-                            item["evidence_source"] = spec_rel
-                else:
-                    item["verification_status"] = "SUSPECTED"
-                    item["evidence_type"] = "AST"
+            remaining = self.timeout_budget_sec - (time.perf_counter() - self._audit_start)
+            if remaining <= 0.5:
+                item["verification_status"] = "NOT_VERIFIED"
+                item["evidence"] += " (Vượt ngân sách thời gian — timeout budget exceeded.)"
+                continue
 
-            # Verification for GAP-QUICK-004 (API Bypass Vulnerability)
-            elif item["id"] == "GAP-QUICK-004":
-                if is_order_target:
-                    api_rel = "tests/fixtures/browser/order-api-bug-repro.spec.js"
-                    api_full = PROJECT_ROOT / api_rel
-                    if api_full.exists():
-                        res = subprocess.run(
-                            f"npx playwright test {api_rel}",
-                            shell=True,
-                            capture_output=True,
-                            text=True,
-                            cwd=str(PROJECT_ROOT)
-                        )
-                        if res.returncode == 0:
-                            item["verification_status"] = "CONFIRMED_BUG"
-                            item["evidence_type"] = "RUNTIME"
-                            item["evidence_source"] = api_rel
-                            item["evidence"] = "Playwright CLI xác nhận lỗ hổng: Server chấp nhận { price: -500 } và trả về HTTP 200 OK với status 'accepted_without_validation'."
-                            self.repro_scripts.append(api_rel)
-                        else:
-                            item["verification_status"] = "NOT_VERIFIED"
-                            item["evidence_type"] = "RUNTIME"
-                            item["evidence_source"] = api_rel
-                else:
-                    item["verification_status"] = "SUSPECTED"
-                    item["evidence_type"] = "AST"
+            spec_path = self._discover_repro_spec(item["group_key"], target_file)
+            if not spec_path:
+                item["verification_status"] = "SUSPECTED"
+                item["evidence_type"] = "AST"
+                continue
 
-        # Check if high-risk items verified
-        # State remains in RUNTIME_INVESTIGATION / API_INVESTIGATION until report generation
+            exit_code, spec_rel = self._run_playwright_spec(spec_path, int(min(remaining, 25)))
+            if exit_code == 0:
+                item["verification_status"] = "CONFIRMED_BUG"
+                item["evidence_type"] = "RUNTIME"
+                item["evidence_source"] = spec_rel
+                item["evidence"] = f"Playwright CLI xác nhận lỗi (exit code 0) qua `{spec_rel}`."
+                self.repro_scripts.append(spec_rel)
+            else:
+                item["verification_status"] = "NOT_VERIFIED"
+                item["evidence_type"] = "RUNTIME"
+                item["evidence_source"] = spec_rel
 
     # --------------------------------------------------------------------------
     # Step 4: Executive QA Flash Report
     # --------------------------------------------------------------------------
-    def _step_4_generate_report(self):
+    def _step_4_generate_report(self) -> None:
         """
-        Compiles the concise Vietnamese Markdown report following Sections A, B, C, D.
+        Compile the concise Vietnamese Markdown report following Sections A, B, C, D.
         Does NOT export Excel.
         """
         env_tier = self.state_mgr.get_field("environment.tier") or "local"
         env_url = self.state_mgr.get_field("environment.base_url") or "local filesystem"
         disc_status = "HOÀN TẤT" if self.discovery_complete else "THIẾU DỮ LIỆU (DISCOVERY_INCOMPLETE)"
 
-        # Check confirmed bugs count
         confirmed_bugs = [f for f in self.findings if f.get("verification_status") == "CONFIRMED_BUG"]
-        confirmed_guards = [f for f in self.findings if f.get("verification_status") == "CONFIRMED_GUARD"]
 
         report_lines = [
             f"# BÁO CÁO NHANH: FAST-TRACK QA AUDIT V2 — {self.module_name.upper()}",
@@ -756,7 +1096,7 @@ class FastTrackQAAuditor:
             f"- **Phạm vi phân tích:** `{self.discovery_metadata.get('file', 'N/A')}` (Độ sâu: `depth={self.discovery_metadata.get('depth', 1)}`)",
             f"- **Môi trường kiểm thử:** `{env_tier.upper()}` (`{env_url}`)",
             f"- **Mức độ hoàn chỉnh Discovery:** `{disc_status}`",
-            f"- **Thời gian thực thi chi tiết:**",
+            "- **Thời gian thực thi chi tiết:**",
             f"  * Đọc mã nguồn (Code Discovery): `{self.timings['discovery']:.2f}s` (Ngân sách: 10s)",
             f"  * Phân tích điểm bất cập (Gap Analysis): `{self.timings['gap_analysis']:.2f}s` (Ngân sách: 15s)",
             f"  * Kiểm chứng thực tế (CLI Verification): `{self.timings['verification']:.2f}s` (Ngân sách: 25s)",
@@ -765,81 +1105,101 @@ class FastTrackQAAuditor:
             "",
             "## B. BẢNG PHÂN TÍCH 5 NHÓM ĐIỂM BẤT CẬP & GÂY ỨC CHẾ",
             "",
-            "| Nhóm kiểm tra | Kết quả chẩn đoán | Mức độ rủi ro | Trạng thái xác minh | Tóm tắt phát hiện |",
-            "| :--- | :--- | :---: | :---: | :--- |",
         ]
 
-        status_badges = {
-            "CONFIRMED_BUG": "🔴 LỖI ĐÃ XÁC NHẬN",
-            "CONFIRMED_GUARD": "🟢 PHÒNG THỦ TỐT",
-            "SUSPECTED": "🟡 NGHI NGỜ",
-            "NOT_VERIFIED": "⚪ CHƯA KIỂM CHỨNG",
-            "NOT_APPLICABLE": "➖ KHÔNG ÁP DỤNG",
-        }
-
-        for f in self.findings:
-            st = status_badges.get(f["verification_status"], f["verification_status"])
-            report_lines.append(
-                f"| **{f['group_title']}** | {st} | **{f['risk_level']}** | `{f['verification_status']}` | {f['description']} |"
-            )
-
-        report_lines.extend([
-            "",
-            "## C. BẰNG CHỨNG THỰC NGHIỆM (EMPIRICAL PROOF)",
-        ])
-
-        if confirmed_bugs:
-            for b in confirmed_bugs:
-                report_lines.extend([
-                    f"### 💥 {b['id']}: {b['group_title']} ({b['risk_level']} Risk)",
-                    f"- **Vị trí mã nguồn:** `{b['file_path']}` (Dòng: ~{b.get('line_number', 'N/A')})",
-                    f"- **Bằng chứng xác thực:** {b['evidence']}",
-                    f"- **Tác động người dùng:** {b['impact']}",
-                ])
+        if not self.discovery_complete:
+            reason = self.discovery_metadata.get("reason", "Không tìm thấy mã nguồn mục tiêu.")
+            report_lines.extend([
+                f"> [!WARNING] **DỪNG DO THIẾU NGUỒN (DISCOVERY_INCOMPLETE):** {reason}",
+                "> Không tiến hành suy đoán phân tích 5 nhóm hay kiểm chứng thực nghiệm khi chưa đọc được mã nguồn hợp lệ.",
+                "",
+                "## C. BẰNG CHỨNG THỰC NGHIỆM (EMPIRICAL PROOF)",
+                "- *Không thể thực hiện kiểm chứng do Step 1 dừng ở trạng thái `DISCOVERY_INCOMPLETE`.*",
+                "",
+                "## D. ĐỀ XUẤT XỬ LÝ & LỆNH CHẠY LẠI",
+                "- Kiểm tra lại đường dẫn file `--target` hoặc tên symbol `--symbol`, đồng thời đồng bộ lại CodeGraph index (`codegraph sync`) trước khi chạy lại.",
+            ])
         else:
-            report_lines.append("- *Không phát hiện lỗi nghiêm trọng nào được xác nhận trong phạm vi kiểm tra hiện tại.*")
-            report_lines.append("> [!NOTE] Lưu ý: Kết quả trên dựa trên phạm vi kiểm tra có giới hạn của Quick mode, không đồng nghĩa hệ thống hoàn toàn không có lỗi.")
+            report_lines.extend([
+                "| Nhóm kiểm tra | Kết quả chẩn đoán | Mức độ rủi ro | Trạng thái xác minh | Tóm tắt phát hiện |",
+                "| :--- | :--- | :---: | :---: | :--- |",
+            ])
 
-        if self.repro_scripts:
+            status_badges = {
+                "CONFIRMED_BUG": "🔴 LỖI ĐÃ XÁC NHẬN",
+                "CONFIRMED_GUARD": "🟢 PHÒNG THỦ TỐT",
+                "SUSPECTED": "🟡 NGHI NGỜ",
+                "NOT_VERIFIED": "⚪ CHƯA KIỂM CHỨNG",
+                "NOT_APPLICABLE": "➖ KHÔNG ÁP DỤNG",
+            }
+
+            for f in self.findings:
+                st = status_badges.get(f["verification_status"], f["verification_status"])
+                report_lines.append(
+                    f"| **{f['group_title']}** | {st} | **{f['risk_level']}** | `{f['verification_status']}` | {f['description']} |"
+                )
+
             report_lines.extend([
                 "",
-                "**Kịch bản tái hiện lỗi (Playwright Repro Specs):**",
+                "## C. BẰNG CHỨNG THỰC NGHIỆM (EMPIRICAL PROOF)",
             ])
-            for s in self.repro_scripts:
-                report_lines.append(f"- 📄 `{s}`")
 
-        if self.guard_scripts:
-            report_lines.extend([
-                "",
-                "**Kịch bản bảo vệ hồi quy (Regression Guards):**",
-            ])
-            for g in self.guard_scripts:
-                report_lines.append(f"- 🛡️ `{g}`")
+            if confirmed_bugs:
+                for b in confirmed_bugs:
+                    report_lines.extend([
+                        f"### 💥 {b['id']}: {b['group_title']} ({b['risk_level']} Risk)",
+                        f"- **Vị trí mã nguồn:** `{b['file_path']}` (Dòng: {b.get('line_number') or 'N/A'})",
+                        f"- **Bằng chứng xác thực:** {b['evidence']}",
+                        f"- **Tác động người dùng:** {b['impact']}",
+                    ])
+            else:
+                report_lines.append("- *Không phát hiện lỗi nghiêm trọng nào được xác nhận trong phạm vi kiểm tra hiện tại.*")
+                report_lines.append("> [!NOTE] Lưu ý: Kết quả trên dựa trên phạm vi kiểm tra có giới hạn của Quick mode, không đồng nghĩa hệ thống hoàn toàn không có lỗi.")
 
-        report_lines.extend([
-            "",
-            "## D. ĐỀ XUẤT XỬ LÝ & LỆNH CHẠY LẠI",
-        ])
-
-        if confirmed_bugs:
-            for idx, b in enumerate(confirmed_bugs, start=1):
+            if self.repro_scripts:
                 report_lines.extend([
-                    f"#### {idx}. Khắc phục {b['id']} ({b['group_title']}):",
-                    f"- **File cần sửa:** `{b['file_path']}`",
-                    f"- **Hướng khắc phục đề xuất:** Rà soát và bổ sung kiểm tra chặn dữ liệu âm / bọc try-finally để khôi phục trạng thái nút bấm.",
+                    "",
+                    "**Kịch bản tái hiện lỗi (Playwright Repro Specs):**",
                 ])
-        else:
-            report_lines.append("- Duy trì các chốt chặn phòng thủ hiện tại.")
+                for s in self.repro_scripts:
+                    report_lines.append(f"- 📄 `{s}`")
 
-        if self.repro_scripts:
+            if self.guard_scripts:
+                report_lines.extend([
+                    "",
+                    "**Kịch bản bảo vệ hồi quy (Regression Guards):**",
+                ])
+                for g in self.guard_scripts:
+                    report_lines.append(f"- 🛡️ `{g}`")
+
             report_lines.extend([
                 "",
-                "**Lệnh 1-click chạy lại kiểm chứng tại Terminal:**",
-                "```bash",
+                "## D. ĐỀ XUẤT XỬ LÝ & LỆNH CHẠY LẠI",
             ])
-            for s in self.repro_scripts:
-                report_lines.append(f"npx playwright test {s}")
-            report_lines.append("```")
+
+            if confirmed_bugs:
+                for idx, b in enumerate(confirmed_bugs, start=1):
+                    remediation = REMEDIATION_BY_GROUP.get(
+                        b["group_key"],
+                        "Rà soát và bổ sung kiểm tra điều kiện biên cũng như xử lý lỗi ở mã nguồn mục tiêu.",
+                    )
+                    report_lines.extend([
+                        f"#### {idx}. Khắc phục {b['id']} ({b['group_title']}):",
+                        f"- **File cần sửa:** `{b['file_path']}` (Dòng: {b.get('line_number') or 'N/A'})",
+                        f"- **Hướng khắc phục đề xuất:** {remediation}",
+                    ])
+            else:
+                report_lines.append("- Duy trì các chốt chặn phòng thủ hiện tại và tiếp tục kiểm chứng các mục `SUSPECTED`/`NOT_VERIFIED` nếu cần.")
+
+            if self.repro_scripts:
+                report_lines.extend([
+                    "",
+                    "**Lệnh 1-click chạy lại kiểm chứng tại Terminal:**",
+                    "```bash",
+                ])
+                for s in self.repro_scripts:
+                    report_lines.append(f"npx playwright test {s}")
+                report_lines.append("```")
 
         self.report_markdown = "\n".join(report_lines)
 
@@ -848,30 +1208,32 @@ class FastTrackQAAuditor:
         try:
             report_file.write_text(self.report_markdown, encoding="utf-8")
             self.state_mgr.set_artifact("quick_audit_report", str(report_file))
-        except Exception as ex:
+        except OSError as ex:
             logger.warning("Could not persist report file to disk: %s", ex)
 
-        # Only transition to COMPLETED if not already BLOCKED by Safety Gate or discovery incomplete
+        # Only transition to COMPLETED if not already BLOCKED or DISCOVERY_INCOMPLETE
         current_st = self.state_mgr.get_field("current_state")
         if current_st not in ("BLOCKED", "DISCOVERY_INCOMPLETE"):
             self.state_mgr.transition("COMPLETED", note="Fast-Track QA Audit completed with executive report")
 
 
-def run_quick_audit_cli():
-    """CLI entry point for running Fast-Track QA Audit."""
+def run_quick_audit_cli() -> None:
+    """CLI entry point for running Fast-Track QA Audit against any target workspace."""
     import argparse
+
     parser = argparse.ArgumentParser(description="Fast-Track QA Audit v2 Runner")
     parser.add_argument("--module", required=True, help="Module name to audit")
-    parser.add_argument("--target", default="tests/fixtures/golden-sample-project/src/order.ts", help="Target source file")
-    parser.add_argument("--symbol", default="handleApiOrder", help="Target symbol")
-    parser.add_argument("--spec", default="tests/fixtures/golden-sample-project/spec.md", help="Specification file")
-    parser.add_argument("--base-url", default="http://localhost:3000", help="Base URL")
+    parser.add_argument("--target", required=True, help="Target source file path")
+    parser.add_argument("--symbol", default=None, help="Optional target function/symbol name")
+    parser.add_argument("--spec", default=None, help="Optional specification markdown file")
+    parser.add_argument("--workspace", default=".", help="Workspace root directory (default: current directory)")
+    parser.add_argument("--base-url", default="http://localhost:3000", help="Base URL for safety gate & live checks")
     args = parser.parse_args()
 
     auditor = FastTrackQAAuditor(
-        workspace_root=PROJECT_ROOT,
+        workspace_root=Path(args.workspace).resolve(),
         module_name=args.module,
-        base_url=args.base_url
+        base_url=args.base_url,
     )
     result = auditor.run_audit(
         target_path=args.target,

@@ -23,6 +23,7 @@ description: >-
   * State transitions from `GAP_ANALYSIS` $\rightarrow$ `API_INVESTIGATION`.
 
 ### 1.1. Adaptive Workload Threshold & Capability-Aware Dispatch
+*Use `scripts/api_workload_manager.py` (`determine_api_investigation_strategy`, `format_api_chat_summary`) to select dispatch mode automatically and redact sensitive URL params in chat.*
 * **Workload Thresholds:**
   - **0 Gaps:** Skip API investigation completely.
   - **1–2 Independent API Gaps:** Primary agent executes sequentially. Full response bodies must be written to artifact/scratch (`scratch/api-response-<id>.json`). Chat output is strictly bounded to: HTTP status, redacted endpoint, latency (ms), and artifact path.

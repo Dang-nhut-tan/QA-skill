@@ -55,7 +55,7 @@
 
 ## 3. Ghi Chú Kỹ Thuật Chụp Ảnh Chú Thích (DOM Callout Overlay — Zero Dependency)
 
-Khi agent tái hiện lỗi bằng **Playwright CLI** hoặc **Playwright MCP**, trước khi gọi `screenshot`, có thể chèn overlay chú thích tạm thời quanh phần tử lỗi (`getBoundingClientRect()`) rồi gỡ bỏ ngay sau khi chụp:
+Khi agent tái hiện lỗi bằng **Playwright CLI** hoặc **Playwright MCP**, sử dụng helper chuẩn hóa [`templates/playwright-annotate-helper.js`](../templates/playwright-annotate-helper.js) (`captureAnnotatedScreenshot`) hoặc chèn overlay tạm thời quanh phần tử lỗi (`getBoundingClientRect()`) rồi gỡ bỏ ngay sau khi chụp:
 - **Bước 1 (Lỗi chính):** Viền đỏ `#dc2626` (`3px solid #dc2626`, `border-radius: 8px`) + nhãn nền đỏ chữ trắng phía trên (`Bước 1 (LỖI ...): ...`).
 - **Bước 2 (Hệ quả / Trạng thái sau bấm):** Viền cam `#b45309` (`3px solid #b45309`, `border-radius: 8px`) + caption mô tả phía trên ảnh trong Markdown.
 - Sau khi hoàn tất `<module>-bug-report.md`, luôn chạy:

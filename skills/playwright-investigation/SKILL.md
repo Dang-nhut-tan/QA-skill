@@ -38,7 +38,7 @@ Every investigated UI gap MUST harvest runtime errors (Tri-Layer Evidence: UI St
 1. **Console Errors (`browser_console_messages` / `page.on('console'|'pageerror')`):** Capture only `level: "error"`, uncaught exceptions, and unhandled Promise rejections (top 1–3 distinct errors; or record `[CLEAN - Zero Console Errors]`).
 2. **Network Failures (`browser_network_requests` / `page.on('response')`):** Retain only HTTP status `>= 400`, aborts, timeouts, or CORS blocks (discard `2xx/3xx` static assets; redact auth headers/tokens; or record `[CLEAN - All Network Requests 2xx/3xx]`).
 3. **Silent Failures:** If UI stays static/unresponsive while DevTools captures a console exception or `500`, flag as **CRITICAL SILENT FAILURE**.
-4. **Bounded Output:** Save full logs to `<module-name>-network-diagnostics.json`; print only top distinct errors and artifact path in chat.
+4. **Bounded Output:** Normalize/redact logs and save full diagnostics to `<module-name>-network-diagnostics.json` via `scripts/playwright_diagnostics.py` (`filter_diagnostics`, `save_diagnostic_artifact`, `format_chat_diagnostics_summary`); print only top distinct errors and artifact path in chat.
 
 ### 3.4. Valuable Repro Guard Retention & Anti-Fabrication Protocol
 * **Zero Fake Assertions:** Never invent fake mocks or inverted assertions to claim a bug when live execution proves the app handles the scenario safely.
@@ -50,7 +50,7 @@ Every investigated UI gap MUST harvest runtime errors (Tri-Layer Evidence: UI St
 ### 3.5. Dual Proof Deliverables (Confirmed Gaps Only — Never `--debug`)
 1. **Annotated Visual Evidence (`evidence/` + `<module-name>-bug-report.md`):**
    * Capture settled step-by-step screenshots into `evidence/` (`evidence/bug-01-step1.png`, `evidence/bug-01-step2.png`).
-   * Highlight the defective element via temporary DOM overlay (`page.evaluate` / `browser_evaluate`) with `#dc2626` red border + Vietnamese callout pill (Step 1) and `#b45309` orange border (Step 2), then remove overlay.
+   * Highlight the defective element via `templates/playwright-annotate-helper.js` (`captureAnnotatedScreenshot`, or `page.evaluate` / `browser_evaluate` fallback) with `#dc2626` red border + Vietnamese callout pill (Step 1) and `#b45309` orange border (Step 2), then remove overlay.
    * Compile confirmed `BUG-01..xx` into `<module-name>-bug-report.md` (`references/bug-report-template.md`) and verify 100% image existence via:
      `python scripts/verify_and_embed_images.py <module-name>-bug-report.md`
 2. **Executable Repro Spec (`tests/repro/<module>-gap-<id>.spec.ts`) & Mandatory Pre-Delivery Gate:**

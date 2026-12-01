@@ -1908,5 +1908,17 @@ class TestMultidimensionalTelemetry(unittest.TestCase):
         self.assertIn("Zero Fixed Count Quotas", checklist)
         self.assertIn("Decision Table", checklist)
 
+    def test_cwe_1236_excel_roundtrip_with_leading_whitespace(self):
+        """Verify OWASP CWE-1236 formula sanitization & desanitization preserve values with leading whitespace."""
+        from scripts.export_testcases import sanitize_cell_value
+        from scripts.read_approved_testcases import desanitize_cell_value
+
+        for original in ("=SUM(A1)", " =SUM(A1)", "  -100", "+cmd", "@risk"):
+            escaped = sanitize_cell_value(original)
+            self.assertTrue(escaped.startswith("'"), f"Expected escaped apostrophe for {original!r}, got {escaped!r}")
+            self.assertEqual(desanitize_cell_value(escaped), original.strip())
+
+        self.assertEqual(desanitize_cell_value("'O'Brien"), "'O'Brien")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -69,7 +69,7 @@ description: >-
      ```
    - Retain only `error`/`pageerror` and responses with status $\ge 400$; discard static `2xx/3xx` assets.
    - Redact sensitive query tokens and authorization headers.
-   - Save full evidence to an artifact (`<module>-network-diagnostics.json`). Chat receives only top distinct errors and artifact path.
+   - Save full evidence to an artifact (`<module>-network-diagnostics.json`) via `scripts/playwright_diagnostics.py` (`filter_diagnostics`, `save_diagnostic_artifact`, `format_chat_diagnostics_summary`). Chat receives only top distinct errors and artifact path.
    - Retain tri-layer evidence: UI state, runtime diagnostic, and AST grounding.
 6. **Anti-False-Alarm & Valuable Guard Retention Protocol:**
    - If live interaction proves the app functions safely, displays a clear validation message, or does not crash:
@@ -84,7 +84,7 @@ description: >-
 For every confirmed genuine gap (`GAP-xxx` $\rightarrow$ `BUG-01`, `BUG-02`...):
 1. **Capture Annotated Step-by-Step Screenshots (`evidence/`):**
    - While reproducing via **Playwright CLI** or **Playwright MCP**, capture settled UI states at each key reproduction step (e.g., `evidence/bug-01-step1-input.png`, `evidence/bug-01-step2-error.png`) — **never capture loading spinners**.
-   - **Mandatory Visual Annotation:** Before capturing each screenshot (via `page.evaluate` / `browser_evaluate` DOM overlay or image annotation), highlight the exact defective element with a high-contrast border (red `#dc2626` for primary defect / Step 1, amber-orange `#b45309` for follow-up state / Step 2) and a concise Vietnamese callout badge right above the element (e.g., `Bước 1 (LỖI NHẬP LIỆU): Ô nhập số vẫn cho gõ & giữ giá trị âm -1000000`), then remove the overlay cleanly.
+   - **Mandatory Visual Annotation:** Before capturing each screenshot, use the reusable zero-dependency helper `templates/playwright-annotate-helper.js` (`captureAnnotatedScreenshot`, or `page.evaluate` / `browser_evaluate` fallback) to highlight the exact defective element with a high-contrast border (red `#dc2626` for primary defect / Step 1, amber-orange `#b45309` for follow-up state / Step 2) and a concise Vietnamese callout badge, then remove the overlay cleanly.
    - **Compile `<module>-bug-report.md`:** Embed the annotated step-by-step screenshots with clear captions (see `references/bug-report-template.md`), DevTools console/network logs, and AST root cause.
    - **Verify Image Integrity:** Run `python scripts/verify_and_embed_images.py <module>-bug-report.md` to confirm 100% of referenced images exist on disk and render cleanly.
 2. **Create Isolated Spec File (`tests/repro/<module>-gap-<id>.spec.ts`):**

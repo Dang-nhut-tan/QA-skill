@@ -37,6 +37,7 @@ auth.json
 
 # Dynamic module context and execution deliverables generated during runs
 module-context.md
+!examples/**/module-context.md
 automation-summary.md
 requirement-gaps.md
 *-quick-audit.md
@@ -49,6 +50,8 @@ requirement-gaps.md
 
 # Screenshots & Visual Investigation Evidence from Playwright MCP
 *.png
+!examples/**/evidence/*.png
+!examples/**/*.png
 *.jpg
 *.jpeg
 *.webp

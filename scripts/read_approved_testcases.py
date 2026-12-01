@@ -35,10 +35,10 @@ def desanitize_cell_value(val: Any) -> str:
     """Reverse the formula escape prefix added by export_testcases.py (OWASP CWE-1236)."""
     if val is None:
         return ""
-    text = str(val).strip()
-    if text.startswith("'") and len(text) > 1 and text[1] in FORMULA_ESCAPE_PREFIXES:
-        return text[1:]
-    return text
+    raw = str(val)
+    if raw.startswith("'") and raw[1:].lstrip().startswith(FORMULA_ESCAPE_PREFIXES):
+        return raw[1:].strip()
+    return raw.strip()
 
 
 def parse_automation_ready_val(val: Any, row_idx: int) -> bool:
