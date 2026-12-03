@@ -1,10 +1,6 @@
 ---
 name: codegraph-context-discovery
-description: >-
-  Reverse-engineers the codebase context for a module using CodeGraph Knowledge Graph.
-  Extracts entry points, cycle-safe dependency call trees, data models, validation logic,
-  upstream prerequisites, and downstream side-effects into module-context.md.
-  Mandatory primary tool: CodeGraph.
+description: Maps module entry points, cycle-safe AST call trees, and Mermaid flowcharts into module-context.md via CodeGraph; use at Step 1 (CONTEXT_DISCOVERY).
 ---
 
 # Skill: CodeGraph Context Discovery (Step 1)
@@ -50,7 +46,7 @@ description: >-
   - **Level 4 (Implementation Snippet):** Targeted block extract (start_line to end_line) of the specific function or method, strictly bounded by `MAX_SNIPPET_LINES = 60` to prevent token bloat. Functions > 60 lines return a continuation hint metadata (`{ truncated: true, original_line_count, returned_line_count, continuation_hint: { file, next_start_line } }`) and can be paged on-demand via line range. Snippet truncation does NOT mark graph discovery incomplete. (~200-500 tokens). Fetched ONLY when inspecting complex branching, edge-case math, or regex.
   - **Level 5 (Full Source File):** Complete file loaded ONLY as an explicit exception when cross-cutting file context cannot be resolved at Level 4.
 * **Intelligent Method Discovery & Multi-Declaration Pattern Engine:**
-  - Leverage `python scripts/codegraph_discovery.py <action_name> --repo <repo_path>` to query candidates.
+  - Leverage `qa-agent discover <action_name> --repo <repo_path>` to query candidates.
   - Recognizes 4 key JavaScript/TypeScript declaration patterns:
     1. ES6 Class Methods (`class Page { async login() {} }`).
     2. Named Function Declarations (`export function submitInquiry() {}`).
@@ -93,7 +89,7 @@ description: >-
 5. **Signature-First Extraction, Method Discovery & Reuse Evaluation:**
    * Ingest data contracts, types, and schema validations for all involved symbols.
    * Query candidate methods using:
-     `python scripts/codegraph_discovery.py "<action_name>" --repo "<repo_path>" -o "codegraph-out/<action>-discovery.json"`
+     `qa-agent discover "<action_name>" --repo "<repo_path>" -o "codegraph-out/<action>-discovery.json"`
    * Classify candidate reusability (`DIRECT_REUSE`, `CONDITIONAL_REUSE`, `NOT_REUSABLE`, `NOT_FOUND`).
    * Selectively inspect implementation bodies (Level 4) ONLY for high-risk zones (concurrency, account lockout, session token creation, error handling).
 
@@ -108,7 +104,7 @@ description: >-
 7. **Generate Deliverable with Operational Flowchart & State Transition:**
    * Export `module-context.md` at workspace root detailing entry points, dependency trees, validation rules, identified risks, and a **Mandatory Mermaid Operational Flowchart** (`flowchart TD`) with standard process rectangles `[...]` and decision diamonds `{...}`.
    * **State Transition:**
-     - If discovery completes without blockers: Transition state to `GAP_ANALYSIS` via `python scripts/state_manager.py transition GAP_ANALYSIS "Completed full CodeGraph context discovery"`.
+     - If discovery completes without blockers: Transition state to `GAP_ANALYSIS` via `qa-agent state transition GAP_ANALYSIS "Completed full CodeGraph context discovery"`.
      - If discovery cannot complete due to real technical obstacles (parser crash, timeout, resource exhaustion): Transition state to `DISCOVERY_INCOMPLETE` with detailed notes on untraversed files and technical causes. Never falsely report completion.
 
 ## 6. Expected Outputs
@@ -128,35 +124,10 @@ Every `module-context.md` MUST include a prominent, verified Mermaid flowchart (
      * `subgraph DB ["Database & External Identity Providers"]`
   5. **Explicit Branch Labels on Connectors:** Every arrow departing from a decision diamond MUST be explicitly labeled (e.g., `-->|Valid / Yes|`, `-->|Invalid / No|`, `-->|Timeout / Error|`).
 
-* **Reference Mermaid Template:**
-```mermaid
-flowchart TD
-    Start(["Start: User triggers module action"]) --> StepInput["[UI] User fills input form & submits"]
-    StepInput --> CheckClientValid{"Client-side validation passed?"}
-
-    CheckClientValid -->|No / Invalid| ShowClientError["[UI] Display inline field validation message"]
-    ShowClientError --> EndFail(["End: User corrects input"])
-
-    CheckClientValid -->|Yes / Valid| CallAPI["[API] Dispatch POST /api/v1/endpoint"]
-    CallAPI --> CheckAuth{"Authorization & Role Check: Has permission?"}
-
-    CheckAuth -->|No / 403| ShowForbidden["[UI] Render 403 Forbidden alert banner"]
-    ShowForbidden --> EndForbidden(["End: Action rejected"])
-
-    CheckAuth -->|Yes / 200| CheckBusinessLogic{"Business rule check: State eligible?"}
-    CheckBusinessLogic -->|Violated| ShowConflict["[UI] Display specific business error modal"]
-    CheckBusinessLogic -->|Satisfied| MutateDB["[DB] Execute database mutation & state update"]
-
-    MutateDB --> CheckDBSuccess{"Database transaction committed?"}
-    CheckDBSuccess -->|Error / Rollback| Show500["[UI] Display technical retry notification"]
-    CheckDBSuccess -->|Success| Return200["[API] Return 200/201 response payload"]
-
-    Return200 --> UpdateUIState["[UI] Update interface & trigger success feedback"]
-    UpdateUIState --> EndSuccess(["End: Flow successfully completed"])
-```
+* **Reference Mermaid Template & Canonical Paths:** See `references/module-context-template.md` (resolve from any workspace via `qa-agent path references/module-context-template.md`) for the complete canonical `flowchart TD` diagram covering Entry (`Start`), Decision / Auth Guard (`{...}`), Error / Rejection (`401`/`403`/`500`), and Success (`200`/`201`) paths.
 
 ### 6.2. Document Structure (`module-context.md`)
-Every `module-context.md` MUST adhere to `references/module-context-template.md` and prominently answer the **Three Golden Questions** upfront:
+Every `module-context.md` MUST adhere to `references/module-context-template.md` (`qa-agent path references/module-context-template.md`) and prominently answer the **Three Golden Questions** upfront:
 1. **Module Purpose (Module này dùng để làm gì?):** Business purpose, problems solved, and core capabilities in clear non-IT business language.
 2. **Target Actors & Roles (Ai dùng?):** End-user personas, authorization roles (Guest, Authenticated, Admin), and machine/system actors.
 3. **Operational Flow (Luồng hoạt động ra sao?):** Verified Mermaid flowchart (`flowchart TD`) employing strict geometric notation:

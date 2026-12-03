@@ -29,6 +29,12 @@ from scripts.codegraph_discovery import MethodDiscoveryEngine
 
 logger = logging.getLogger(__name__)
 
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception as exc:
+        logger.debug("Unable to reconfigure stdout encoding: %s", exc)
+
 # The 5 Universal User Friction Groups
 FRICTION_GROUPS = {
     "DATA_LOSS": {
@@ -324,6 +330,7 @@ class FastTrackQAAuditor:
         self.repro_scripts: List[str] = []
         self.guard_scripts: List[str] = []
         self.report_markdown: str = ""
+        self.report_path: Optional[Path] = None
         self._full_source: str = ""
         self._target_symbol: Optional[str] = None
         self._audit_start: float = 0.0
@@ -388,6 +395,8 @@ class FastTrackQAAuditor:
         self.findings = []
         self.repro_scripts = []
         self.guard_scripts = []
+        self.report_markdown = ""
+        self.report_path = None
         self.timings = {
             "discovery": 0.0,
             "gap_analysis": 0.0,
@@ -441,6 +450,7 @@ class FastTrackQAAuditor:
             "findings": self.findings,
             "timings": self.timings,
             "report": self.report_markdown,
+            "report_path": str(self.report_path) if self.report_path else None,
             "repro_scripts": self.repro_scripts,
             "guard_scripts": self.guard_scripts,
         }
@@ -1207,6 +1217,7 @@ class FastTrackQAAuditor:
         report_file = self.workspace_root / f"{self.module_name}-quick-audit.md"
         try:
             report_file.write_text(self.report_markdown, encoding="utf-8")
+            self.report_path = report_file
             self.state_mgr.set_artifact("quick_audit_report", str(report_file))
         except OSError as ex:
             logger.warning("Could not persist report file to disk: %s", ex)
@@ -1215,6 +1226,20 @@ class FastTrackQAAuditor:
         current_st = self.state_mgr.get_field("current_state")
         if current_st not in ("BLOCKED", "DISCOVERY_INCOMPLETE"):
             self.state_mgr.transition("COMPLETED", note="Fast-Track QA Audit completed with executive report")
+
+
+def _safe_print(text: str, stream: Optional[Any] = None) -> None:
+    """Print text safely even on strict/non-reconfigurable narrow-encoding streams."""
+    target_stream = sys.stdout if stream is None else stream
+    try:
+        print(text, file=target_stream)
+    except UnicodeEncodeError:
+        enc = getattr(target_stream, "encoding", None) or "ascii"
+        try:
+            safe_text = text.encode(enc, errors="replace").decode(enc, errors="replace")
+        except LookupError:
+            safe_text = text.encode("ascii", errors="replace").decode("ascii", errors="replace")
+        print(safe_text, file=target_stream)
 
 
 def run_quick_audit_cli() -> None:
@@ -1228,6 +1253,11 @@ def run_quick_audit_cli() -> None:
     parser.add_argument("--spec", default=None, help="Optional specification markdown file")
     parser.add_argument("--workspace", default=".", help="Workspace root directory (default: current directory)")
     parser.add_argument("--base-url", default="http://localhost:3000", help="Base URL for safety gate & live checks")
+    parser.add_argument(
+        "--compact",
+        action="store_true",
+        help="Print a concise ~5-line summary instead of the full Markdown report",
+    )
     args = parser.parse_args()
 
     auditor = FastTrackQAAuditor(
@@ -1240,7 +1270,27 @@ def run_quick_audit_cli() -> None:
         target_symbol=args.symbol,
         spec_path=args.spec,
     )
-    print(result["report"])
+    if args.compact:
+        counts = {
+            status: sum(1 for item in result["findings"] if item.get("verification_status") == status)
+            for status in ("CONFIRMED_BUG", "CONFIRMED_GUARD", "SUSPECTED")
+        }
+        fsm_state = auditor.state_mgr.get_field("current_state") or "UNKNOWN"
+        report_path = result.get("report_path")
+        _safe_print(f"[QA QUICK AUDIT] module={args.module} status={result['status']} state={fsm_state}")
+        _safe_print(
+            f"Findings: CONFIRMED_BUG={counts['CONFIRMED_BUG']} | "
+            f"CONFIRMED_GUARD={counts['CONFIRMED_GUARD']} | SUSPECTED={counts['SUSPECTED']}"
+        )
+        _safe_print(f"Runtime: {result['timings']['total']:.2f}s | Repro scripts: {len(result['repro_scripts'])}")
+        if report_path:
+            _safe_print(f"Report: {report_path}")
+            _safe_print("Next: Inspect the Markdown report file above for full details.")
+        else:
+            _safe_print("Report: [WARN] not written to disk")
+            _safe_print("Next: Check write permissions/logs; Markdown report was not saved.")
+    else:
+        _safe_print(result["report"])
 
 
 if __name__ == "__main__":

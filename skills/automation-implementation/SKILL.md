@@ -1,9 +1,6 @@
 ---
 name: automation-implementation
-description: >-
-  Inspects the approved Excel workbook, enforces Human Approval Gate 2, filters for 'Automation Ready = Yes',
-  reuses established Page Objects and fixtures via CodeGraph, and writes clean, robust automation test scripts
-  strictly mapped to approved Excel Test Case IDs (non-destructive, zero sleeps, collision-resistant, web-first).
+description: Enforces Gate 2 SHA-256 approval, reuses POMs via CodeGraph, and writes Quality-Gate-clean Playwright specs; use at Step 6 after Excel approval.
 ---
 
 # Skill: Automation Implementation & Readiness Filter (Step 6)
@@ -12,7 +9,7 @@ description: >-
 * **Purpose:** Unified Step 6 automation engine:
   1. **Phase 6.1 (Automation Readiness Filter):** Ingests the user-approved Excel workbook (`.xlsx`), enforces Human Approval Gate 2 (verifying the SHA-256 artifact hash on disk), and filters strictly for test cases marked `Automation Ready = Yes` with zero tampering of approved expected results.
   2. **Phase 6.2 (Framework Inspection & Method Reuse):** Inspects the host project's testing infrastructure (Playwright/Jest/PyTest, Page Object Models, fixtures) via CodeGraph and strictly reuses existing methods.
-  3. **Phase 6.3 (POM Test Authoring & Quality Gate):** Generates clean, robust automation test scripts strictly mapped to approved Excel Test Case IDs, adhering to 6 critical constraints (anti-over-mocking, collision-resistant data, multi-viewport, process locks, zero floating promises, production safety gate) and verified by `scripts/quality_gate.py`.
+  3. **Phase 6.3 (POM Test Authoring & Quality Gate):** Generates clean, robust automation test scripts strictly mapped to approved Excel Test Case IDs, adhering to 6 critical constraints (anti-over-mocking, collision-resistant data, multi-viewport, process locks, zero floating promises, production safety gate) and verified by `qa-agent quality-gate`.
 * **Triggers:**
   * User approves test cases at Step 5 (`WAITING_FOR_APPROVED_TESTCASES`) and provides approval.
   * Direct request to implement test automation for approved test cases.
@@ -43,10 +40,10 @@ description: >-
      }
      ```
    - Transition to implementation:
-     `python scripts/state_manager.py transition AUTOMATION_IMPLEMENTATION --approval-token <user_token>`
+     `qa-agent state transition AUTOMATION_IMPLEMENTATION --approval-token <user_token>`
    - State manager strictly validates the real SHA-256 hash of the workbook on disk against `artifact_hash`. Any mismatch immediately blocks transition.
 2. **Workbook Inspection & Column Validation:**
-   - Execute: python scripts/read_approved_testcases.py <approved_workbook.xlsx> --ready-only -o approved-ready.json
+   - Execute: `qa-agent read-approved <approved_workbook.xlsx> --ready-only -o approved-ready.json`
    - Verify sheet `Test Cases` contains all required columns: `Test Case ID`, `Module`, `Test Case Name`, `Preconditions`, `Test Data`, `Test Steps`, `Expected Result`, `Severity`, `Automation Ready`.
 3. **Filter Automation-Ready Test Cases:**
    - Extract ONLY rows where `Automation Ready` column equals `Yes` (case-insensitive / bilingual `Có`, `Yes`, `True`, `1`).
@@ -63,7 +60,7 @@ description: >-
    * Determine test runner, language (TypeScript, JavaScript, Python), and directory conventions (`tests/specs/`, `e2e/`, etc.).
 2. **Discover Reusable Assets & Prioritize Existing Methods:**
    * Query CodeGraph and fallback Page Object directories for reusable methods:
-     `python scripts/codegraph_discovery.py "<action_name>" --repo "<repo_path>"`
+     `qa-agent discover "<action_name>" --repo "<repo_path>"`
    * **Mandatory Reuse Policy (Prevent Duplicate Code):**
      - **DIRECT_REUSE:** Call existing methods directly (e.g., `await loginPage.clickLogin()`). Do NOT write duplicate locators or inline actions.
      - **CONDITIONAL_REUSE:** Adapt call parameters or wrap the method (e.g., passing optional options). Do NOT re-implement from scratch.
@@ -126,12 +123,12 @@ await expect(page.getByRole('alert')).toBeVisible();
 1. **Syntax Check:**
    * Run syntax check: `node --check <file>` or language compiler.
 
-2. **Automated AI Coding Quality Gate (`scripts/quality_gate.py`):**
+2. **Automated AI Coding Quality Gate (`qa-agent quality-gate`):**
    * The AI agent MUST execute the Quality Gate before completing the task:
      ```powershell
-     python scripts/quality_gate.py <modified_files>
+     qa-agent quality-gate <modified_files>
      ```
-   * Enforces all **17 Rules across 5 Groups** (`PW-001..005`, `SEC-001..002`, `PY-001..003`, `ARCH-001..002`, `QA-001..005`). Full rulebook & examples: `references/quality-gate-rules.md`.
+   * Enforces all **17 Rules across 5 Groups** (`PW-001..005`, `SEC-001..002`, `PY-001..003`, `ARCH-001..002`, `QA-001..005`). Full rulebook & examples: `references/quality-gate-rules.md` (resolve from any workspace via `qa-agent path references/quality-gate-rules.md`).
 
 3. **AI Auto-Fix Feedback Loop Protocol:**
    - **Vòng lặp:** `Tạo code -> Chạy Quality Gate -> Đọc lỗi -> Sửa đúng nguyên nhân -> Chạy lại Quality Gate -> Chạy test`.
@@ -151,7 +148,7 @@ await expect(page.getByRole('alert')).toBeVisible();
      | 5 | C5: 100% Awaited Assertions | PASS | Linter verified 0 floating promises |
      | 6 | C6: Production Safety & Teardown | PASS | Allowlisted tier, `[QA-TEST]` prefix, fixture teardown |
      | 7 | Senior POM & Auth Reuse | PASS | `storageState`, `test.extend()` DI, `test.step()`, 0 raw locators in spec |
-     | 8 | Quality Gate (17 Rules) | PASS | python scripts/quality_gate.py: 0 BLOCK violations |
+     | 8 | Quality Gate (17 Rules) | PASS | qa-agent quality-gate: 0 BLOCK violations |
      ```
 
 5. **Mandatory Pre-Delivery Smoke Execution Gate (Chạy thực tế trước khi bàn giao):**
@@ -163,7 +160,7 @@ await expect(page.getByRole('alert')).toBeVisible();
 
 6. **Transition Workflow State:**
    * Update workflow state:
-     `python scripts/state_manager.py transition AUTOMATION_EXECUTION "Automation scripts generated and verified via Quality Gate"`.
+     `qa-agent state transition AUTOMATION_EXECUTION "Automation scripts generated and verified via Quality Gate"`.
 
 ## 5. Expected Outputs
 * Automated test spec files adhering to the project's native style and Senior Dev standards.
@@ -179,6 +176,6 @@ await expect(page.getByRole('alert')).toBeVisible();
 
 ## 8. Completion Criteria
 * All approved test cases are coded into executable test files.
-* `python scripts/quality_gate.py` passes with 0 BLOCK violations.
+* `qa-agent quality-gate <modified_files>` (or `qa-agent quality-gate --git-diff`) passes with 0 BLOCK violations.
 * Technical Self-Audit Verification Card is provided in the final output.
 * State is `AUTOMATION_EXECUTION`.

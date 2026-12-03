@@ -1,9 +1,6 @@
 ---
 name: test-execution-debugging
-description: >-
-  Executes automated test suites using the project CLI (e.g. Playwright CLI), diagnoses failures,
-  performs controlled auto-repairs on script/locator defects, conducts up to two verification reruns,
-  and compiles the final verifiable execution report.
+description: Executes implemented test suites via CLI, classifies failures, runs up to 2 auto-repairs, and writes automation-summary.md at Step 7.
 ---
 
 # Skill: Test Execution, Diagnosis & Debugging (Phase 6.4)
@@ -64,8 +61,8 @@ description: >-
 7. **Complete Workflow:**
    * Register execution deliverable and finalize workflow state:
      ```bash
-     python scripts/state_manager.py set-artifact automation_summary automation-summary.md
-     python scripts/state_manager.py transition COMPLETED "Workflow execution completed successfully"
+     qa-agent state set-artifact automation_summary automation-summary.md
+     qa-agent state transition COMPLETED "Workflow execution completed successfully"
      ```
 
 ## 5. Expected Outputs

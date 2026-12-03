@@ -1,9 +1,6 @@
 ---
 name: workflow-orchestrator
-description: >-
-  Coordinates the end-to-end AI QA testing lifecycle across all 13 skills.
-  Enforces mandatory human checkpoints, dual-track investigation (UI & API), state transitions, evidence validation,
-  and checkpoint resumption.
+description: Coordinates the end-to-end QA lifecycle, adaptive modes, safety and human gates, and checkpoint resumption across all 13 QA skills.
 ---
 
 # Skill: QA Workflow Orchestrator
@@ -122,12 +119,12 @@ Prior to executing any state-mutating HTTP requests (`POST`, `PUT`, `DELETE`, `P
 ---
 
 ## 8. Compact Quality Gate Checklist
-Execution skills enforce detailed C1–C6 constraints (Anti-Over-Mocking, Dynamic Data Isolation, Multi-Viewport, State Concurrency, Zero Floating Promises, Production Safety Gate) and run `scripts/quality_gate.py` before task completion:
+Execution skills enforce detailed C1–C6 constraints (Anti-Over-Mocking, Dynamic Data Isolation, Multi-Viewport, State Concurrency, Zero Floating Promises, Production Safety Gate) and run `qa-agent quality-gate <files>` (or `qa-agent quality-gate --git-diff`) before task completion:
 * `PW-001` to `PW-005`: Zero arbitrary sleeps, zero floating promises, verified test IDs, no focused tests.
 * `SEC-001` to `SEC-002`: Zero hardcoded credentials, masked authorization headers.
 * `PY-001` to `PY-003`, `ARCH-001` to `ARCH-002`: AST checks against silent exceptions and import violations.
 * `QA-001` to `QA-005`: No false completion, verified bug/guard evidence, Human Gate 2 SHA-256 compliance.
-*(Full rule specification: `references/quality-gate-rules.md`; execution mechanics: `skills/automation-implementation/SKILL.md`)*
+*(Full rule specification: `references/quality-gate-rules.md` — resolve from any repo via `qa-agent path references/quality-gate-rules.md`; execution mechanics: `skills/automation-implementation/SKILL.md`)*
 
 ---
 
@@ -135,7 +132,7 @@ Execution skills enforce detailed C1–C6 constraints (Anti-Over-Mocking, Dynami
 When starting or resuming a session:
 1. Run validation to obtain the 7-line Atomic Resumption Card:
    ```bash
-   python scripts/state_manager.py validate
+   qa-agent state validate
    ```
    Card output format:
    ```text

@@ -1,11 +1,6 @@
 ---
 name: api-investigation
-description: >-
-  Verifies discovered requirement gaps, backend vulnerabilities, and data contract discrepancies directly
-  at the API/RPC/REST level using Playwright APIRequestContext or HTTP clients. Authors standalone executable
-  Playwright API bug reproduction scripts (tests/repro/<module>-api-gap-<id>.spec.ts), provides 1-click terminal
-  reproduction commands, detects silent API failures, bypasses of UI validation, and enforces immediate gap elimination
-  and rollback when the API operates safely according to business rules.
+description: Verifies backend/API gaps via Playwright request calls, writes tests/repro/ specs, and migrates safe guards; use at Step 3B (API_INVESTIGATION).
 ---
 
 # Skill: Direct API & Backend Service Verification & Reproduction (Step 3B)
@@ -40,7 +35,7 @@ description: >-
     * Subagent operates strictly within HTTP network calls and `tests/repro/` spec authoring.
     * Upon completion, parent collects verified reproduction specs and terminates subagent session via `manage_subagents(Action="kill")`.
   - **Branch B: Sequential Main Thread Execution (Single-Agent Fallback):**
-    When running in a standard single-agent environment (Claude Code, Cursor, standalone Playwright CLI):
+    When running in Single-thread fallback mode (without native subagent delegation):
     * The primary agent executes the API dispatch sequentially using Playwright `request` fixture or Node.js `fetch`.
     * Directly authors `tests/repro/<module>-api-gap-<id>.spec.ts` with explicit assertions replicating the bug.
     * Strictly prohibited from claiming a subagent was spawned without tool-call evidence.
@@ -158,7 +153,7 @@ Prior to dispatching any state-mutating HTTP requests (`POST`, `PUT`, `DELETE`, 
 >    * Move spec file to `tests/guards/<module>-guard-<id>.spec.ts`.
 >    * Rebrand Issue ID from `GAP-API-<id>` to `GUARD-API-<id>`.
 >    * Update test assertion to verify guard success (e.g. `expect(status).toBe(400)`).
->    * Register guard: `python scripts/state_manager.py register-guard GUARD-API-<id> "<Title>" "tests/guards/<module>-guard-<id>.spec.ts"`.
+>    * Register guard: `qa-agent state register-guard GUARD-API-<id> "<Title>" "tests/guards/<module>-guard-<id>.spec.ts"`.
 > 3. **Synchronize Gap Catalogue & State:**
 >    * Remove suspected gap from `Identified Gaps (GAP-xxx)` in `<module>-gaps.md`.
 >    * Document under `## 2. Verified Security Guards (GUARD-API-xxx, PASS)`.
@@ -175,5 +170,5 @@ Prior to dispatching any state-mutating HTTP requests (`POST`, `PUT`, `DELETE`, 
    ```
 3. **State Transition:**
    ```bash
-   python scripts/state_manager.py transition TESTCASE_GENERATION "API gaps verified with standalone reproduction specs. Advancing to testcase design."
+   qa-agent state transition TESTCASE_GENERATION "API gaps verified with standalone reproduction specs. Advancing to testcase design."
    ```

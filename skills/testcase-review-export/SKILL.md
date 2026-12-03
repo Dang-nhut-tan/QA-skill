@@ -1,9 +1,6 @@
 ---
 name: testcase-review-export
-description: >-
-  Executes an internal quality review on designed test cases, generates a styled professional
-  Excel workbook (<module>-testcases.xlsx), and enforces a mandatory workflow STOP
-  for user review, editing, and approval before any automation begins.
+description: Audits traceability and path coverage, exports the 3-sheet Excel workbook, and halts at Human Gate 2 for user approval; use at Step 5.
 ---
 
 # Skill: Test Case Review & Excel Export (Step 5)
@@ -18,8 +15,10 @@ description: >-
 * **Required:**
   * Designed test cases and gap items from Step 4.
   * `.qa-state.json`.
-* **References:**
+* **References** *(resolve plugin `references/*.md` from any workspace via `qa-agent path <rel-path>`)*:
   * `references/testcase-quality-checklist.md`
+  * `references/traceability-guide.md`
+  * `references/business-terminology-guide.md`
   * `scripts/traceability_validator.py`
   * `scripts/path_coverage_validator.py`
   * `scripts/export_testcases.py`
@@ -29,13 +28,13 @@ description: >-
 
 ## 4. Step-by-step Execution Instructions
 1. **Internal Quality Review & Traceability Validation Gate (Self-Audit):**
-   * Execute programmatic validation: `python scripts/traceability_validator.py <payload.json>`.
+   * Execute programmatic validation: `qa-agent traceability <payload.json>`.
    * Enforce the 3 core Traceability Gates defined in `references/traceability-guide.md`:
      1. **Forward Coverage:** 100% of critical requirements covered (`orphan_requirements_count == 0`).
      2. **Backward Grounding:** 100% of test cases grounded in spec/AST code (`orphan_testcases_count == 0`). Strictly eliminate hallucinated tests.
      3. **Deduplication Check:** Zero duplicate test objectives or actions (`duplicate_groups_count == 0`).
    * **Grey-Box Independent Path Coverage Gate:**
-     - When `module-context.md` contains a Mermaid flowchart, execute: `python scripts/path_coverage_validator.py module-context.md <payload.json>`.
+     - When `module-context.md` contains a Mermaid flowchart, execute: `qa-agent path-coverage module-context.md <payload.json>`.
      - Enforces 100% feasible White-Box independent path coverage (`PATH-01..N`), **zero duplicates** across White-Box & Black-Box layers, **strict superset (`total_unique_testcases > white_box_baseline_count`)**, and explicit Black-Box ISTQB contribution.
    * **MANDATORY EXPORT BLOCKER:** If `traceability_validator` or `path_coverage_validator` reports any failure (`is_valid == False`), HALT execution immediately and BLOCK Excel export. Route discrepancies back to Step 4 (`testcase-design`) for correction.
    * **Business-Friendly Accessibility Audit:**
@@ -44,9 +43,9 @@ description: >-
      - Verify 100% of Test Steps follow sequential user perspective (`1. Open screen... 2. Enter... 3. Click...`).
    * Check quality criteria according to `references/testcase-quality-checklist.md`.
 2. **Export to Standardized Excel Workbook:**
-   * **Token-Lean Schema Lookup:** Run `python scripts/export_testcases.py --schema` to inspect the exact JSON payload schema (`module`, `testcases`, `gaps`, `summary`) — do NOT read the full `export_testcases.py` source file.
+   * **Token-Lean Schema Lookup:** Run `qa-agent export-testcases --schema` to inspect the exact JSON payload schema (`module`, `testcases`, `gaps`, `summary`) — do NOT read the full `export_testcases.py` source file.
    * Prepare JSON payload containing: `testcases`, `gaps`, and `summary`.
-   * Run: `python scripts/export_testcases.py <payload.json> <module-name>-testcases.xlsx`.
+   * Run: `qa-agent export-testcases <payload.json> <module-name>-testcases.xlsx`.
    * Verify workbook contains 3 sheets:
      * `Sheet 1 — Test Cases`: 13 columns (including rightmost column `Status` with dropdown `Pass, Fail, Pending, Skip`, default `Pending`), dropdown validations, frozen header, autofilter, and pastel priority badges.
      * `Sheet 2 — Requirement Gaps`: Open and resolved issues with dual-dimension impact (`UX Impact` and `Future Technical Risk`).
@@ -54,7 +53,7 @@ description: >-
 3. **Persist State Checkpoint:**
    * Record exported file path in `.qa-state.json` under `artifacts.excel_testcases`.
    * Update workflow state:
-     `python scripts/state_manager.py transition WAITING_FOR_APPROVED_TESTCASES "Delivered Excel file to user. Waiting for review and approval"`
+     `qa-agent state transition WAITING_FOR_APPROVED_TESTCASES "Delivered Excel file to user. Waiting for review and approval"`
 
 ## 5. Mandatory Human Satisfaction & Review Checkpoint (Core Human Gate)
 > [!IMPORTANT]
@@ -70,7 +69,7 @@ description: >-
 >    * **Branch B — User is NOT Satisfied / Requests Revisions ("Không" / "Chưa hài lòng" / "Cần sửa..."):**
 >      - The AI agent actively gathers the user's specific feedback, edge cases, or adjustments.
 >      - Transition state backward:
->        `python scripts/state_manager.py transition TESTCASE_GENERATION "User requested test case revisions: <feedback>"`
+>        `qa-agent state transition TESTCASE_GENERATION "User requested test case revisions: <feedback>"`
 >      - Regenerate, refine, and re-export the updated Excel workbook until the user is 100% satisfied.
 
 ## 6. Expected Outputs

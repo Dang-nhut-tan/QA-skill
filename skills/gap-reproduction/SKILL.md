@@ -1,11 +1,6 @@
 ---
 name: gap-reproduction
-description: >-
-  Transforms identified requirement gaps from Step 2 into verified visual bug evidence (annotated
-  screenshots in evidence/ + <module>-bug-report.md) and executable Playwright reproduction scripts
-  (tests/repro/<module>-gap-<id>.spec.ts) with zero hardcoded timeouts, registers 1-click --headed
-  CLI commands (npm run <module>:gap:<id> & npx playwright test ... --headed, never --debug), runs
-  pre-delivery test clearance, and cross-links verified bugs & commands under each gap in <module>-gaps.md.
+description: Verifies Step 2 gaps live via Playwright Hybrid, captures annotated evidence/ screenshots, and authors --headed repro specs at Step 3.
 ---
 
 # Skill: Gap Reproduction Engineering Standards (Step 3 Shared Capability)
@@ -84,9 +79,9 @@ description: >-
 For every confirmed genuine gap (`GAP-xxx` $\rightarrow$ `BUG-01`, `BUG-02`...):
 1. **Capture Annotated Step-by-Step Screenshots (`evidence/`):**
    - While reproducing via **Playwright CLI** or **Playwright MCP**, capture settled UI states at each key reproduction step (e.g., `evidence/bug-01-step1-input.png`, `evidence/bug-01-step2-error.png`) — **never capture loading spinners**.
-   - **Mandatory Visual Annotation:** Before capturing each screenshot, use the reusable zero-dependency helper `templates/playwright-annotate-helper.js` (`captureAnnotatedScreenshot`, or `page.evaluate` / `browser_evaluate` fallback) to highlight the exact defective element with a high-contrast border (red `#dc2626` for primary defect / Step 1, amber-orange `#b45309` for follow-up state / Step 2) and a concise Vietnamese callout badge, then remove the overlay cleanly.
-   - **Compile `<module>-bug-report.md`:** Embed the annotated step-by-step screenshots with clear captions (see `references/bug-report-template.md`), DevTools console/network logs, and AST root cause.
-   - **Verify Image Integrity:** Run `python scripts/verify_and_embed_images.py <module>-bug-report.md` to confirm 100% of referenced images exist on disk and render cleanly.
+   - **Mandatory Visual Annotation:** Before capturing each screenshot, use the reusable zero-dependency helper `templates/playwright-annotate-helper.js` (resolve from any repo via `qa-agent path templates/playwright-annotate-helper.js`; `captureAnnotatedScreenshot`, or `page.evaluate` / `browser_evaluate` fallback) to highlight the exact defective element with a high-contrast border (red `#dc2626` for primary defect / Step 1, amber-orange `#b45309` for follow-up state / Step 2) and a concise Vietnamese callout badge, then remove the overlay cleanly.
+   - **Compile `<module>-bug-report.md`:** Embed the annotated step-by-step screenshots with clear captions (see `references/bug-report-template.md`; resolve via `qa-agent path references/bug-report-template.md`), DevTools console/network logs, and AST root cause.
+   - **Verify Image Integrity:** Run `qa-agent verify-images <module>-bug-report.md` *(runs `verify_and_embed_images.py`)* to confirm 100% of referenced images exist on disk and render cleanly.
 2. **Create Isolated Spec File (`tests/repro/<module>-gap-<id>.spec.ts`):**
    - Self-contained, zero-dependency on external fixtures.
    - Explicit Setup, Reproduction Steps, and Assertion proving the bug.
@@ -137,7 +132,7 @@ npm run <module>:gap:<id>
 ```
 
 ## 4. Expected Outputs
-* Annotated step-by-step screenshots in `evidence/` and compiled `<module>-bug-report.md` (verified via `scripts/verify_and_embed_images.py`).
+* Annotated step-by-step screenshots in `evidence/` and compiled `<module>-bug-report.md` (verified via `qa-agent verify-images` / `verify_and_embed_images.py`).
 * Verified reproduction specs in `tests/repro/<module>-gap-<id>.spec.ts`.
 * Registered `--headed` shortcut commands in `package.json` (never `--debug`).
 * Pre-delivery execution logs proving clean reproduction.

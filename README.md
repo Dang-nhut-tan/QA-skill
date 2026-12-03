@@ -7,7 +7,7 @@
 ![Automation: Playwright](https://img.shields.io/badge/Execution-Playwright_CLI_&_MCP_Hybrid-2EAD33?style=for-the-badge&logo=playwright&logoColor=white)
 ![Skills: 13 Canonical Skills](https://img.shields.io/badge/Skills-13_Canonical_Skills-2563EB?style=for-the-badge)
 ![Security: Recursive Redaction](https://img.shields.io/badge/Security-Recursive_Redaction-EA580C?style=for-the-badge)
-![Test Suite: Automated Regression Suite](https://img.shields.io/badge/Test_Suite-202_PASSED-16A34A?style=for-the-badge)
+![Test Suite: Automated Regression Suite](https://img.shields.io/badge/Test_Suite-236_PASSED-16A34A?style=for-the-badge)
 ![Architecture: 9/9 Validated](https://img.shields.io/badge/Architecture-9%2F9_VALIDATED-0D9488?style=for-the-badge)
 
 **Hệ Thống Trợ Lý Kiểm Thử Phần Mềm Thông Minh Đẳng Cấp Doanh Nghiệp**  
@@ -104,7 +104,7 @@ flowchart TD
 ## 🎭 3. Bằng Chứng Lỗi Kép (Dual Proof) & Kiến Trúc Lai Playwright
 
 1. **Bằng chứng ảnh chú thích từng bước (`evidence/` + `<module>-bug-report.md`):**
-   * Khi xác minh bug sống qua **Playwright CLI** hoặc **Playwright MCP**, agent dùng helper chuẩn hóa [`templates/playwright-annotate-helper.js`](templates/playwright-annotate-helper.js) (`captureAnnotatedScreenshot`) để chụp ảnh đã tải xong với khung đỏ `#dc2626` + nhãn tiếng Việt ở Bước 1 và khung cam `#b45309` ở Bước 2, rồi kiểm chứng 100% ảnh tồn tại bằng `scripts/verify_and_embed_images.py`.
+   * Khi xác minh bug sống qua **Playwright CLI** hoặc **Playwright MCP**, agent dùng helper chuẩn hóa [`templates/playwright-annotate-helper.js`](templates/playwright-annotate-helper.js) (`captureAnnotatedScreenshot`) để chụp ảnh đã tải xong với khung đỏ `#dc2626` + nhãn tiếng Việt ở Bước 1 và khung cam `#b45309` ở Bước 2, rồi kiểm chứng 100% ảnh tồn tại bằng `qa-agent verify-images <module>-bug-report.md`.
 2. **Playwright Test Runner (`npx playwright test`) — Tái hiện tự động (`--headed`, KHÔNG `--debug`):**
    * Đóng gói kịch bản tái hiện độc lập trong `tests/repro/` (zero sleep) hoặc bảo vệ phòng vệ trong `tests/guards/`.
    * Chạy lại 1-click bằng `--headed` (`npm run <module>:gap:<id>`) hoặc headless (~1.5s, 0 token ngữ cảnh) — bỏ hoàn toàn chế độ dừng từng bước `--debug`.
@@ -124,7 +124,7 @@ flowchart TD
 | [`playwright-investigation`](skills/playwright-investigation/SKILL.md) | Kiểm chứng UI sống (Step 3A), thu hoạch DevTools, xuất `<module>-bug-report.md` & `tests/repro/`. |
 | [`api-investigation`](skills/api-investigation/SKILL.md) | Kiểm chứng API/RPC trực tiếp (Step 3B), phát hiện bypass UI & race condition (≤ 5 req đồng thời). |
 | [`testcase-design`](skills/testcase-design/SKILL.md) | Thiết kế testcase Coverage-First + ISTQB (EP, BVA, State Transition, Decision Table, không fix cứng số lượng) & đường dẫn độc lập Grey-Box. |
-| [`testcase-review-export`](skills/testcase-review-export/SKILL.md) | Kiểm toán RTM (`traceability_validator.py`) + Grey-Box Path (`path_coverage_validator.py`), xuất Excel 3-sheet $\rightarrow$ **Dừng tại Gate 2**. |
+| [`testcase-review-export`](skills/testcase-review-export/SKILL.md) | Kiểm toán RTM (`qa-agent traceability`) + Grey-Box Path (`qa-agent path-coverage`), xuất Excel 3-sheet $\rightarrow$ **Dừng tại Gate 2**. |
 | [`automation-readiness`](skills/automation-readiness/SKILL.md) | Đọc Excel đã duyệt, xác thực chữ ký SHA-256, lọc `Automation Ready = Yes`, chống sửa kỳ vọng. |
 | [`automation-implementation`](skills/automation-implementation/SKILL.md) | Triển khai Page Object Model theo chuẩn an toàn C1–C6 (Zero sleeps, định danh chống xung đột). |
 | [`test-execution-debugging`](skills/test-execution-debugging/SKILL.md) | Chạy test Playwright CLI, chẩn đoán lỗi, tự động sửa locator (tối đa 2 lần). |
@@ -133,19 +133,20 @@ flowchart TD
 
 ---
 
-## 📊 5. Hiệu Suất & Đo Lường Tiết Kiệm Token (`scripts/token_benchmark.py`)
+## 📊 5. Hiệu Suất & Đo Lường Tiết Kiệm Token (`qa-agent benchmark`)
 
-Đo trực tiếp bằng `python scripts/token_benchmark.py tests/fixtures/golden-sample-project` và đối chiếu `git show` trên kho mã nguồn *(ước lượng chuẩn hóa `~4 chars/token`; tiếng Việt có mật độ token thực tế cao hơn 1.2×–1.4× trên SentencePiece)*:
+Đo trực tiếp bằng `qa-agent benchmark tests/fixtures/golden-sample-project` và đối chiếu `git show` trên kho mã nguồn *(ước lượng chuẩn hóa `~4 chars/token`; tiếng Việt có mật độ token thực tế cao hơn 1.2×–1.4× trên SentencePiece)*:
 
 | Hạng mục đo | Trước tối ưu (Baseline) | Sau tối ưu (Optimized) | Mức giảm | Loại dữ liệu |
 | :--- | :---: | :---: | :---: | :---: |
-| **Skill nặng nhất (`playwright-investigation`)** | 5,084t *(đỉnh 6,282t)* | **1,926t** | **-62.1%** *(-69.3%)* | `ESTIMATED` (Repo thật) |
-| **Tổng tài liệu Markdown (`skills/` + `references/` + root)** | 55,898t *(24 files)* | **51,415t** *(27 files)* | **-4,483t** | `ESTIMATED` (Repo thật) |
+| **Ngữ cảnh nạp sẵn mỗi phiên (Always-on: 13 frontmatters + `rules/AGENTS.md`)** | 1,883t | **849t** | **-54.9%** | `ESTIMATED` (Repo thật) |
+| **Skill nặng nhất (`codegraph-context-discovery`; `playwright-investigation`: 1,950t)** | 5,084t *(đỉnh 6,282t)* | **3,402t** | **-33.1%** *(-45.8%)* | `ESTIMATED` (Repo thật) |
+| **Tổng tài liệu Markdown (`skills/` + `references/` + root + `agents/`, 29 files)** | 55,898t *(24 files)* | **54,476t** *(29 files)* | **-1,422t** | `ESTIMATED` (Repo thật) |
 | **Nạp ngữ cảnh AST (`CodeGraph` vs đọc full file)** | 44t | **17t** | **-61.4%** | `ESTIMATED` (Fixture) |
 | **Lưu ảnh bằng chứng UI (3 ảnh: Base64 vs `evidence/`)** | 9,600t | **54t** | **-99.4%** | `ESTIMATED` (Isolated) |
 | **Phiên chạy workload `checkout` (Input / Tool Calls / Time)** | 38,450t · 8.5 calls · 14.5s | **12,525t · 4.0 calls · 5.88s** | **-67.43%** | `BENCHMARK` (N=2 runs) |
 
-*Cơ chế tiết kiệm runtime bổ sung:* tra schema bằng `export_testcases.py --schema` (tránh đọc 594 dòng script ~6,810t), gộp lệnh trạng thái `state_manager.py step-complete`, và nén stdout qua `--compact`.
+*Cơ chế tiết kiệm runtime bổ sung:* tra schema bằng `qa-agent export-testcases --schema` (tránh đọc 594 dòng script ~6,810t), gộp lệnh trạng thái `qa-agent state step-complete`, tra cứu tài nguyên plugin qua `qa-agent path <rel-path>`, và nén stdout qua `--compact`.
 
 ---
 
@@ -159,27 +160,30 @@ Xem trước bộ kết quả mẫu của một vòng kiểm thử hoàn chỉnh
 
 ---
 
-## 🚀 7. Bắt Đầu Nhanh (3 Bước)
+## 🚀 7. Bắt Đầu Nhanh (3 Bước Cho Cả Team)
 
-### Bước 1: Cài đặt công cụ nền tảng (Chỉ chạy 1 lần)
+### Bước 1: Cài đặt Plugin vào Google Antigravity (Chỉ chạy 1 lần)
 ```powershell
-pip install -r requirements-dev.txt
-npm install -g @colbymchenry/codegraph playwright
-npx playwright install chromium
+git clone https://github.com/Dang-nhut-tan/QA-skill.git ~/.gemini/config/plugins/qa-agent-system
+pip install -e ~/.gemini/config/plugins/qa-agent-system
+# Tùy chọn: cài thêm MarkItDown để chuyển đổi tài liệu Word/PDF/Excel sang Markdown
+# pip install -e "~/.gemini/config/plugins/qa-agent-system[docs]"
+npm install -g @colbymchenry/codegraph playwright && npx playwright install chromium
 ```
+*(Plugin tự động kích hoạt `rules/AGENTS.md`, `hooks.json`, 13 skills và subagent `api-investigator` khi bạn thao tác QA; có thể bật/tắt 1 chạm trong trang **Customizations** của Google Antigravity.)*
 
-### Bước 2: Kiểm tra xác thực kiến trúc hệ thống
+### Bước 2: Kiểm tra xác thực từ bất kỳ thư mục dự án nào
 ```powershell
-python scripts/validate_system.py --compact
+qa-agent validate --compact
 # Kết quả mong đợi: [SUCCESS] 9/9 PASS, 0 WARN (exit code 0)
 ```
 
 ### Bước 3: Ra lệnh cho Google Antigravity Agent
-Trong cửa sổ chat Google Antigravity, gõ lệnh yêu cầu kiểm thử phân hệ mong muốn:
+Mở **bất kỳ repo dự án nào** trong Google Antigravity, rồi gõ yêu cầu kiểm thử phân hệ mong muốn:
 ```text
 Hãy thực hiện kiểm thử phân hệ "Quản lý Đơn hàng" (Order Management) theo chế độ standard.
 ```
-Agent sẽ tự động kích hoạt chuỗi 13 kỹ năng, dừng xin ý kiến tại 2 Chốt Chặn Người Dùng và bàn giao file Excel cùng mã kiểm thử Playwright hoàn chỉnh.
+Agent sẽ tự động nạp quy tắc từ `rules/AGENTS.md`, gọi lệnh `qa-agent ...` xuyên dự án, tự gác cổng chất lượng test bằng `hooks.json`, dừng xin duyệt tại Gate 2 và bàn giao file Excel cùng mã kiểm thử Playwright hoàn chỉnh.
 
 ---
 

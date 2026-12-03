@@ -1,10 +1,6 @@
 ---
 name: playwright-investigation
-description: >-
-  Verifies discovered requirement gaps directly on the live UI using a Hybrid Architecture
-  (Playwright CLI primary for white-box/codebase, Playwright MCP fallback for black-box/exploration).
-  Produces annotated visual evidence (evidence/ + <module>-bug-report.md), executable Playwright
-  repro specs (tests/repro/<module>-gap-<id>.spec.ts) with --headed commands, and DevTools diagnostics.
+description: Verifies UI gaps live via Playwright CLI/MCP, captures DevTools diagnostics and annotated screenshots, and writes repro specs at Step 3A.
 ---
 
 # Skill: Playwright Live UI Verification & Reproduction (Step 3A)
@@ -44,15 +40,15 @@ Every investigated UI gap MUST harvest runtime errors (Tri-Layer Evidence: UI St
 * **Zero Fake Assertions:** Never invent fake mocks or inverted assertions to claim a bug when live execution proves the app handles the scenario safely.
 * **Negative Testing & Security Guard Verification:** When verifying restricted access or validation rules, if the UI correctly renders a `disabled` button or explanatory warning banner $\rightarrow$ record `[PASS - GUARD ACTIVE: Security guard functioning correctly]`. Strictly prohibit reporting intended disabled/restricted controls as defects.
 * **Valuable Guard Migration:** When live verification proves a defensive guard holds:
-  1. Migrate valid defensive spec to `tests/guards/<module>-guard-<id>.spec.ts` (`GUARD-xxx`) and register via `python scripts/state_manager.py register-guard <id> <title> <spec_path>`. Delete only broken/defective scripts.
+  1. Migrate valid defensive spec to `tests/guards/<module>-guard-<id>.spec.ts` (`GUARD-xxx`) and register via `qa-agent state register-guard <id> <title> <spec_path>`. Delete only broken/defective scripts.
   2. Roll back from active `GAP-xxx` list in `<module-name>-gaps.md` into `## 2. Verified Security Guards (GUARD-xxx, PASS)`.
 
 ### 3.5. Dual Proof Deliverables (Confirmed Gaps Only — Never `--debug`)
 1. **Annotated Visual Evidence (`evidence/` + `<module-name>-bug-report.md`):**
    * Capture settled step-by-step screenshots into `evidence/` (`evidence/bug-01-step1.png`, `evidence/bug-01-step2.png`).
-   * Highlight the defective element via `templates/playwright-annotate-helper.js` (`captureAnnotatedScreenshot`, or `page.evaluate` / `browser_evaluate` fallback) with `#dc2626` red border + Vietnamese callout pill (Step 1) and `#b45309` orange border (Step 2), then remove overlay.
-   * Compile confirmed `BUG-01..xx` into `<module-name>-bug-report.md` (`references/bug-report-template.md`) and verify 100% image existence via:
-     `python scripts/verify_and_embed_images.py <module-name>-bug-report.md`
+   * Highlight the defective element via `templates/playwright-annotate-helper.js` (resolve via `qa-agent path templates/playwright-annotate-helper.js`; `captureAnnotatedScreenshot`, or `page.evaluate` / `browser_evaluate` fallback) with `#dc2626` red border + Vietnamese callout pill (Step 1) and `#b45309` orange border (Step 2), then remove overlay.
+   * Compile confirmed `BUG-01..xx` into `<module-name>-bug-report.md` (`references/bug-report-template.md` — resolve via `qa-agent path references/bug-report-template.md`) and verify 100% image existence via:
+     `qa-agent verify-images <module-name>-bug-report.md` *(runs `verify_and_embed_images.py`)*
 2. **Executable Repro Spec (`tests/repro/<module>-gap-<id>.spec.ts`) & Mandatory Pre-Delivery Gate:**
    * Author zero-sleep spec per `skills/gap-reproduction/SKILL.md` and run `npx playwright test tests/repro/<module>-gap-<id>.spec.ts --project=chromium-desktop` before delivery (auto-repair locator drift until harness is clean).
    * Embed 1-click `--headed` commands (`npx playwright test tests/repro/<module>-gap-<id>.spec.ts --project=chromium-desktop --headed` and `npm run <module>:gap:<id>`, never `--debug`) and `BUG-xx` cross-links in `<module-name>-gaps.md`.
@@ -60,10 +56,10 @@ Every investigated UI gap MUST harvest runtime errors (Tri-Layer Evidence: UI St
 ### 3.6. Epistemic Restriction & Seamless State Transition
 * Live observation records **what the app currently does**, not whether it is correct business policy (subject to BA/PO review).
 * Save artifacts and advance in one command:
-  `python scripts/state_manager.py step-complete TESTCASE_GENERATION --artifact gap_analysis=<module-name>-gaps.md --artifact bug_report=<module-name>-bug-report.md "Verified UI gaps with annotated bug report, repro specs, and DevTools diagnostics."`
+  `qa-agent state step-complete TESTCASE_GENERATION --artifact gap_analysis=<module-name>-gaps.md --artifact bug_report=<module-name>-bug-report.md "Verified UI gaps with annotated bug report, repro specs, and DevTools diagnostics."`
 
 ## 4. Expected Outputs & Completion Criteria
-* `evidence/bug-xx-step*.png` + `<module-name>-bug-report.md` (100% verified via `scripts/verify_and_embed_images.py`).
+* `evidence/bug-xx-step*.png` + `<module-name>-bug-report.md` (100% verified via `qa-agent verify-images` / `verify_and_embed_images.py`).
 * `tests/repro/<module>-gap-<id>.spec.ts` (and `tests/guards/` for verified guards) with `--headed` commands (`npm run <module>:gap:<id>`).
 * Updated `<module-name>-gaps.md` + `<module-name>-network-diagnostics.json`; state transitioned to `TESTCASE_GENERATION`.
 * **Failure Handling:** If app is unreachable, tag `[UNABLE_TO_VERIFY_UI]`, preserve AST evidence, and provide repro spec for future execution.

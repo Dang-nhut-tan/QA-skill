@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 scripts/quality_gate.py
-Unified AI Coding Quality Gate for Codex, Claude Code, and Antigravity Agents.
+Quality Gate for QA Agent System (Google Antigravity).
 
 Provides static and runtime quality enforcement across:
 - Group A: Playwright Testing Standards (PW-001 to PW-005)
@@ -188,8 +188,16 @@ def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
     return violations
 
 
-def get_git_files(mode: str) -> List[Path]:
-    """Retrieves changed files via git command."""
+def get_workspace_root(explicit_root: Optional[Path] = None) -> Path:
+    """Resolves the active workspace root, defaulting to the caller's working directory."""
+    if explicit_root is not None:
+        return Path(explicit_root).resolve()
+    return Path.cwd().resolve()
+
+
+def get_git_files(mode: str, workspace_root: Optional[Path] = None) -> List[Path]:
+    """Retrieves changed files via git command within the target workspace."""
+    ws_root = get_workspace_root(workspace_root)
     cmd = ["git", "diff", "--name-only"]
     if mode == "staged":
         cmd.append("--cached")
@@ -197,12 +205,12 @@ def get_git_files(mode: str) -> List[Path]:
         cmd.append("HEAD")
 
     try:
-        res = subprocess.run(cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True)
+        res = subprocess.run(cmd, cwd=str(ws_root), capture_output=True, text=True, check=True)
         paths = []
         for line in res.stdout.splitlines():
             line = line.strip()
             if line:
-                p = PROJECT_ROOT / line
+                p = (ws_root / line).resolve()
                 if p.is_file():
                     paths.append(p)
         return paths
@@ -214,7 +222,8 @@ def get_git_files(mode: str) -> List[Path]:
 def run_quality_gate(
     target_paths: Optional[List[Path]] = None,
     check_state: bool = False,
-    strict: bool = False
+    strict: bool = False,
+    workspace_root: Optional[Path] = None,
 ) -> Tuple[int, Dict[str, Any]]:
     """
     Executes Quality Gate over target files.
@@ -224,6 +233,7 @@ def run_quality_gate(
     - exit_code 1: FAIL (1+ BLOCK violations, or warnings in strict mode)
     - exit_code 2: ERROR (System / IO / Dependency failure)
     """
+    ws_root = get_workspace_root(workspace_root)
     report: Dict[str, Any] = {
         "status": "PASS",
         "total_files": 0,
@@ -248,9 +258,9 @@ def run_quality_gate(
                 report["error"] = f"Target path does not exist: {p}"
                 return (2, report)
     else:
-        # Default: check project scripts, skills, and tests
+        # Default: check project scripts, skills, and tests inside the active workspace
         for sub_dir in ["scripts", "tests", "skills"]:
-            d = PROJECT_ROOT / sub_dir
+            d = ws_root / sub_dir
             if d.exists():
                 for sub in d.rglob("*"):
                     if sub.is_file() and sub.suffix in [".js", ".mjs", ".ts", ".tsx", ".py"]:
@@ -258,7 +268,7 @@ def run_quality_gate(
                             files_to_check.append(sub)
 
     if check_state:
-        for st_file in PROJECT_ROOT.glob(".qa-state*.json"):
+        for st_file in ws_root.glob(".qa-state*.json"):
             if st_file.is_file():
                 files_to_check.append(st_file)
 
@@ -282,7 +292,8 @@ def run_quality_gate(
             return (2, report)
 
         if violations:
-            file_key = str(file_path.relative_to(PROJECT_ROOT) if file_path.is_relative_to(PROJECT_ROOT) else file_path)
+            resolved_fp = file_path.resolve()
+            file_key = str(resolved_fp.relative_to(ws_root) if resolved_fp.is_relative_to(ws_root) else file_path)
             report["results"][file_key] = [v.to_dict() for v in violations]
             blocks = [v for v in violations if getattr(v, "severity", "BLOCK") == "BLOCK"]
             warns = [v for v in violations if getattr(v, "severity", "BLOCK") == "WARNING"]
@@ -347,9 +358,10 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON format for AI agents")
     args = parser.parse_args()
 
+    ws_root = get_workspace_root()
     targets: List[Path] = []
     if args.staged:
-        targets.extend(get_git_files("staged"))
+        targets.extend(get_git_files("staged", workspace_root=ws_root))
         if not targets:
             if args.json:
                 print(json.dumps({"status": "PASS", "total_files": 0, "block_count": 0, "warning_count": 0, "results": {}}))
@@ -357,7 +369,7 @@ def main() -> int:
                 print("[SUCCESS] Quality Gate APPROVED: 0 staged files to audit.")
             return 0
     elif args.git_diff:
-        targets.extend(get_git_files("diff"))
+        targets.extend(get_git_files("diff", workspace_root=ws_root))
         if not targets:
             if args.json:
                 print(json.dumps({"status": "PASS", "total_files": 0, "block_count": 0, "warning_count": 0, "results": {}}))
@@ -370,7 +382,8 @@ def main() -> int:
     exit_code, report = run_quality_gate(
         target_paths=targets if targets else None,
         check_state=args.check_state,
-        strict=args.strict
+        strict=args.strict,
+        workspace_root=ws_root,
     )
 
     if args.json:

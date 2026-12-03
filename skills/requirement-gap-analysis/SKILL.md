@@ -1,10 +1,6 @@
 ---
 name: requirement-gap-analysis
-description: >-
-  Audits inconsistencies, missing business rules, and contradictions between code and specifications.
-  Analyzes dual-dimension impact: User Experience (UX) degradation and future technical bug prediction.
-  Synthesizes industry benchmark discrepancies from industry-benchmark-flows.md and compiles <module>-gaps.md
-  with a clean numbered format (1, 2, 3...) before handing over to Step 3 (gap-reproduction).
+description: Audits code AST against specs and benchmarks for UX and technical risks, compiling numbered <module>-gaps.md; use at Step 2 (GAP_ANALYSIS).
 ---
 
 # Skill: Requirement Gap Analysis (Step 2)
@@ -77,7 +73,7 @@ For every suspected gap (`GAP-xxx`), conduct a rigorous dual-dimension evaluatio
 ### 3.5. Seamless Handover to Step 3 (Step 3A UI & Step 3B API Verification)
 * Upon completing the numbered gap catalogue in `<module>-gaps.md`:
   - Update workflow state:
-    `python scripts/state_manager.py transition RUNTIME_INVESTIGATION "Gap analysis completed. Handing over to Step 3 verification tracks for live verification and repro spec authoring."`
+    `qa-agent state transition RUNTIME_INVESTIGATION "Gap analysis completed. Handing over to Step 3 verification tracks for live verification and repro spec authoring."`
   - Hand over `<module>-gaps.md` to:
     * **Step 3A (`playwright-investigation`):** For UI-observable gaps, conduct live browser verification and author standalone `tests/repro/<module>-gap-<id>.spec.ts` specs.
     * **Step 3B (`api-investigation`):** For backend/RPC/data gaps, conduct direct endpoint verification and author standalone `tests/repro/<module>-api-gap-<id>.spec.ts` specs.

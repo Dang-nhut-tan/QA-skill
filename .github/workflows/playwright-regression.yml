@@ -17,9 +17,13 @@ on:
 
 jobs:
   python-integrity:
-    name: Python Integrity and Architecture
+    name: Python Integrity and Architecture (${{ matrix.os }})
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
 
     steps:
     - name: Checkout Repository
@@ -49,16 +53,20 @@ jobs:
     - name: Install Python Dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements-dev.txt
+        pip install -e ".[dev]"
 
     - name: Run AI Coding Quality Gate (Zero Sleep / Anti-Flake / Security)
-      run: python scripts/quality_gate.py scripts/ tests/fixtures/browser/ tests/smoke.spec.js
+      run: qa-agent quality-gate scripts/ templates/playwright-annotate-helper.js examples/order-management/order.pom.spec.ts tests/fixtures/browser/ tests/smoke.spec.js
 
     - name: Run Python Regression Suite
       run: pytest -v tests/
 
+    - name: Cross-Workspace Smoke Test (qa-agent validate --compact)
+      working-directory: ${{ runner.temp }}
+      run: qa-agent validate --compact
+
     - name: Validate System Architecture
-      run: python scripts/validate_system.py
+      run: qa-agent validate --compact
 
   playwright-e2e:
     name: Headless Playwright Regression

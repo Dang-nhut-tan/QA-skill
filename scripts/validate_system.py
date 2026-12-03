@@ -88,6 +88,8 @@ def check(name, fn, compact=False):
 
 def validate_file_structure():
     assert (SYSTEM_ROOT / "AGENTS.md").exists(), "AGENTS.md missing"
+    assert (SYSTEM_ROOT / "rules" / "AGENTS.md").exists(), "rules/AGENTS.md missing"
+    assert (SYSTEM_ROOT / "hooks.json").exists(), "hooks.json missing"
     assert (SYSTEM_ROOT / "plugin.json").exists(), "plugin.json missing"
     assert (SYSTEM_ROOT / "templates" / "testcase-template.xlsx").exists(), "Excel template missing"
     assert (SYSTEM_ROOT / "references" / "severity-guidelines.md").exists(), "severity-guidelines.md missing"
@@ -96,6 +98,8 @@ def validate_file_structure():
     assert (SYSTEM_ROOT / "references" / "risk-based-coverage-matrix.md").exists(), "risk-based-coverage-matrix.md missing"
     assert (SYSTEM_ROOT / "references" / "testcase-quality-checklist.md").exists(), "checklist missing"
     assert (SYSTEM_ROOT / "references" / "workflow-state-schema.json").exists(), "state schema missing"
+    assert (SYSTEM_ROOT / "scripts" / "cli.py").exists(), "cli.py missing"
+    assert (SYSTEM_ROOT / "scripts" / "antigravity_hook.py").exists(), "antigravity_hook.py missing"
     assert (SYSTEM_ROOT / "scripts" / "token_benchmark.py").exists(), "token_benchmark.py missing"
     assert (SYSTEM_ROOT / "scripts" / "lint_test_code.py").exists(), "lint_test_code.py missing"
     assert (SYSTEM_ROOT / "scripts" / "quality_gate.py").exists(), "quality_gate.py missing"

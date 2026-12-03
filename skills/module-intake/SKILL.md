@@ -1,10 +1,6 @@
 ---
 name: module-intake
-description: >-
-  Receives the module testing request, detects available documentation and source code,
-  identifies repository capabilities, checks environment configuration safely without storing secrets,
-  and initializes the persistent QA workflow state.
-  Use when the user starts a new testing request or specifies a target module to test.
+description: Intakes testing requests, runs CodeGraph preflight, checks env safely without storing secrets, and caches benchmark flows; use when starting QA.
 ---
 
 # Skill: Module Intake (Step 0)
@@ -46,7 +42,7 @@ description: >-
    * Check tool availability: `codegraph`, `python`, `node`, `playwright`.
    * **Mandatory CodeGraph Preflight Check (Auto-Recovery & Health Check):**
      * Execute preflight validation script:
-       `python scripts/codegraph_preflight.py "<repo_path>"`
+       `qa-agent preflight "<repo_path>"`
      * Script performs 5-point verification:
        1. CodeGraph CLI availability (`codegraph --version`).
        2. Target repository validity (detects markers `package.json`, `.git`, `pyproject.toml` and write permissions).
@@ -72,8 +68,10 @@ description: >-
        ```
      - Only record non-sensitive environment metadata (e.g., `environment.base_url`, `environment.auth_method`, `environment.has_admin_portal`) in `.qa-state.json`.
 5. **External Industry Benchmark & Similar System Flow Discovery (Run-Once Cache Protocol):**
-   * **Execution Mode Exemption:** In **`quick` mode** (hotfixes, single bug reproduction, smoke tests), **SKIP benchmark research entirely** to optimize speed and minimize token consumption.
-   * **Purpose:** For `standard` and `critical` modes, prevent local module tunnel vision by researching leading external systems / competitors that implement a similar module or domain (e.g. how mature platforms like Stripe, Shopify, Auth0, Amazon handle similar workflows). Extract standard user journeys, best practices, universal fail-safes (idempotency, timeouts/TTL, auto-compensation, rate limiting), and common anti-patterns.
+   * **Execution Mode Exemption:**
+     - In **`quick` mode** (hotfixes, single bug reproduction, smoke tests), **SKIP benchmark research entirely** to optimize speed and minimize token consumption.
+     - In **`standard` mode**, benchmark research MAY be **skipped** for simple internal CRUD screens that do not involve payments, RBAC/permissions, file uploads, external integrations, or multi-step workflows. It remains **mandatory** in **`critical` mode** and complex `standard` workflows.
+   * **Purpose:** For `critical` and complex `standard` workflows, prevent local module tunnel vision by researching leading external systems / competitors that implement a similar module or domain (e.g. how mature platforms like Stripe, Shopify, Auth0, Amazon handle similar workflows). Extract standard user journeys, best practices, universal fail-safes (idempotency, timeouts/TTL, auto-compensation, rate limiting), and common anti-patterns.
    * **Idempotent Cache Check (Run ONLY if not already present):**
      - Check if `industry-benchmark-flows.md` (or `system-architecture-flows.md`) exists in the project root or workspace root.
      - **CACHE HIT:** If `industry-benchmark-flows.md` (or `system-architecture-flows.md`) already exists: **SKIP execution completely** (0 token consumption, 0 execution latency). Reuse the existing benchmark flows.
@@ -81,28 +79,28 @@ description: >-
        If `industry-benchmark-flows.md` is missing, check platform capabilities to execute research:
        1. **Branch A: Multi-Agent Environment (Native Tool Available):**
           - If the host platform provides native multi-agent tools (e.g. `invoke_subagent` in Antigravity):
-            * Invoke ephemeral subagent (`Role: "Industry Benchmark Scout"`, `TypeName: "research"`, `Model: "flash"`).
-            * Subagent researches similar mature industry platforms, drafts `industry-benchmark-flows.md` adhering to `references/industry-benchmark-flows-template.md`.
+            * Invoke ephemeral subagent (`Role: "Industry Benchmark Scout"`, `TypeName: "self"`, `Model: "flash"`), or execute `search_web` directly in the primary agent when lightweight. Never dispatch read-only subagent types that lack file-write capability to author `industry-benchmark-flows.md`.
+            * Scout researches similar mature industry platforms via `search_web` and drafts `industry-benchmark-flows.md` adhering to `references/industry-benchmark-flows-template.md` (`qa-agent path references/industry-benchmark-flows-template.md`).
             * **Mandatory Temporary File Cleanup:** Subagent deletes all temporary scratch scripts or intermediate logs before exit.
-            * Parent agent immediately terminates the subagent session via `manage_subagents(Action="kill", ConversationIds=[subagent_id])`.
+            * Parent agent immediately terminates the subagent session via `manage_subagents(Action="kill", ConversationIds=[subagent_id])` (when a subagent was spawned; skip if executed directly in the main thread via `search_web`).
        2. **Branch B: Single-Agent Environment (Standard Sequential Fallback):**
-          - If native multi-agent tools are not available (e.g. running in Claude Code, Cursor, or standalone CLI):
-            * The primary agent executes the benchmark research sequentially in the main thread.
-            * Directly generates `industry-benchmark-flows.md` following `references/industry-benchmark-flows-template.md`.
+          - If native multi-agent tools are not available (Single-thread fallback) or direct main-thread lookup is preferred:
+            * The primary agent executes `search_web` / benchmark research sequentially in the main thread.
+            * Directly generates `industry-benchmark-flows.md` following `references/industry-benchmark-flows-template.md` (`qa-agent path references/industry-benchmark-flows-template.md`).
             * **Mandatory Temporary File Cleanup:** Cleans up any scratch files upon completion.
        3. **Universal Artifact Guarantee & Strict Anti-Hallucination:**
           - Both branches MUST produce the exact same verified artifact `industry-benchmark-flows.md` on disk.
           - The agent is STRICTLY PROHIBITED from claiming that a subagent was spawned or terminated without verified platform tool call evidence.
    * **Strict Isolation Rule:** Strictly do NOT place industry benchmark flows or external architecture into `module-context.md`. `industry-benchmark-flows.md` is a standalone artifact reused across gap analysis and testcase design to expose domain blindspots and architectural inadequacies.
 6. **Initialize Workflow State:**
-   * Invoke `python scripts/state_manager.py init "<ModuleName>" --mode "<quick|standard|critical>"` to create or reset `.qa-state.json`.
+   * Invoke `qa-agent state init "<ModuleName>" --mode "<quick|standard|critical>"` to create or reset `.qa-state.json`.
    * Record discovered document paths, repository metadata, environment details, and `industry-benchmark-flows.md` (or `system-architecture-flows.md`) path.
 
 ## 5. Expected Outputs
 * Initialized `.qa-state.json` with status `INITIALIZED`.
-* Standalone reference artifact `industry-benchmark-flows.md` (or `system-architecture-flows.md`) (authored on first run, reused on subsequent runs).
+* Standalone reference artifact `industry-benchmark-flows.md` (or `system-architecture-flows.md`) (authored on first run, reused on subsequent runs, when benchmark research is required; omitted when skipped in `quick` or simple CRUD `standard` mode).
 * Intake summary report presented in chat:
-  * **Language Rule:** Chat communications and intake summary presented to the user must be in clear, professional English.
+  * **Language Rule:** Chat communications and intake summary presented to the user must match the user's preferred language per `rules/AGENTS.md` (keep schemas, enums, and technical identifiers in standard English).
   * Details: Target module name, discovered documentation, available testing tools, environment/credentials status, next action transition.
 
 ## 6. Failure Handling

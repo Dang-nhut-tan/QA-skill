@@ -1,9 +1,6 @@
 ---
 name: continuous-learning
-description: >-
-  Detects recurring errors, framework quirks, and complex project obstacles.
-  Synthesizes actionable lesson-learned proposals and presents them to the user.
-  Upon user approval, automatically injects the verified knowledge into target skills.
+description: Detects recurring test errors, proposes fixes, and queries approved project learnings without bloating SKILL.md; use after debugging or /learn.
 ---
 
 # Skill: Continuous Learning & Dynamic Skill Evolution
@@ -22,7 +19,7 @@ description: >-
   * Target skill name to be augmented (e.g., `automation-implementation`, `playwright-investigation`).
 * **References:**
   * `scripts/learn_manager.py`
-  * `references/project-learnings.json`
+  * `references/project-learnings.json` (resolve bundled store from any workspace via `qa-agent path references/project-learnings.json`; client workspaces without `.agent/skills/` store workspace-local learnings in `.qa-learnings.json`)
 
 ## 3. Step-by-step Execution Instructions
 
@@ -32,8 +29,8 @@ description: >-
      * *Timing/Race Conditions:* Complex transitions needing specific web-first waiting instead of blind retries.
      * *Domain Quirks:* Special headers, auth token caching, or device state traps.
 2. **Synthesize Proposal:**
-   * Invoke `scripts/learn_manager.py`:
-     `python scripts/learn_manager.py propose "<Short Title>" "<Recurring Error / Obstacle>" "<Root Cause>" "<Optimal Fix>" "<target_skill>"`
+   * Invoke `qa-agent learn` (`scripts/learn_manager.py`):
+     `qa-agent learn propose "<Short Title>" "<Recurring Error / Obstacle>" "<Root Cause>" "<Optimal Fix>" "<target_skill>"`
    * Proposal is assigned a unique ID (e.g., `LRN-001`) with status `PENDING_APPROVAL`.
 3. **Present Proposal to User for Explicit Approval:**
    * Display a clean, actionable prompt to the user:
@@ -49,16 +46,17 @@ description: >-
      ```
 4. **Execute Structured Learning Upon Approval:**
    * When user confirms *"Approve"* or confirms proposal:
-     Run: `python scripts/learn_manager.py approve <PROPOSAL_ID>`
-   * The script activates and stores the verified learning in `references/project-learnings.json` (STATUS: APPROVED).
+     Run: `qa-agent learn approve <PROPOSAL_ID>`
+   * The script activates and stores the verified learning in `references/project-learnings.json` (in verified skill repos / `.agent/skills/` layouts) or in workspace-local `.qa-learnings.json` when running inside a client workspace without `.agent/skills/` (STATUS: APPROVED).
    * **Zero Token Bloat Guarantee:** `SKILL.md` core files remain immutable and clean. Instead, active skills dynamically retrieve relevant learnings at runtime using:
-     `python scripts/learn_manager.py query --skill <target_skill> --module <module_name>`
+     `qa-agent learn query --skill <target_skill> --module <module_name>`
+     (Note: `query` and `list` automatically merge bundled global learnings from `qa-agent path references/project-learnings.json` with workspace-local `.qa-learnings.json`.)
 5. **Rejection or Discard:**
-   * If user rejects: `python scripts/learn_manager.py reject <PROPOSAL_ID>` to mark it REJECTED without modifying state or reference files.
+   * If user rejects: `qa-agent learn reject <PROPOSAL_ID>` to mark it REJECTED without modifying state or reference files.
 
 ## 4. Expected Outputs
-* Proposal recorded and updated in `references/project-learnings.json` (Structured JSON storage).
-* Dynamic runtime query availability via `learn_manager.py query`.
+* Proposal recorded and updated in `references/project-learnings.json` or workspace-local `.qa-learnings.json` (Structured JSON storage).
+* Dynamic runtime query availability via `qa-agent learn query` / `list` (merging bundled + local learnings).
 * Zero unbounded token inflation in static `SKILL.md` files.
 * Trace recorded in `.qa-state.json`.
 

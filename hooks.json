@@ -1,0 +1,25 @@
+{
+  "qa-session-resumption": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "qa-agent-hook session-start || python scripts/antigravity_hook.py session-start || python3 scripts/antigravity_hook.py session-start",
+        "timeout": 10
+      }
+    ]
+  },
+  "qa-test-quality-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "qa-agent-hook pre-tool-guard || python scripts/antigravity_hook.py pre-tool-guard || python3 scripts/antigravity_hook.py pre-tool-guard",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

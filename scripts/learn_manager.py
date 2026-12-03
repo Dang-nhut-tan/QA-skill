@@ -14,7 +14,7 @@ import re
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 
 try:
     from state_manager import StateFileLock, ConcurrentStateUpdateError
@@ -98,6 +98,26 @@ def get_learnings_file(skills_root: Optional[Path] = None) -> Path:
         return ref_dir / "project-learnings.json"
     return SYSTEM_ROOT / "references" / "project-learnings.json"
 
+
+def resolve_learnings_context(project_root: Optional[str] = None) -> Tuple[Path, Path]:
+    """
+    Resolves (skills_root, learnings_file) for learning persistence and skill validation.
+    If project_root or QA_PROJECT_ROOT is provided, uses strict resolve_skills_root().
+    Otherwise tries auto-detection; in client workspaces without .agent/skills/, validates
+    target skills read-only against SYSTEM_ROOT/skills while storing workspace-local
+    learnings in <cwd>/.qa-learnings.json without mutating global SYSTEM_ROOT.
+    """
+    explicit = project_root or os.environ.get("QA_PROJECT_ROOT")
+    if explicit:
+        skills_root = resolve_skills_root(explicit)
+        return skills_root, get_learnings_file(skills_root)
+
+    try:
+        skills_root = resolve_skills_root(None)
+        return skills_root, get_learnings_file(skills_root)
+    except RuntimeError:
+        return SYSTEM_ROOT / "skills", Path.cwd().resolve() / ".qa-learnings.json"
+
 def load_learnings(learnings_file: Optional[Path] = None) -> Dict[str, Any]:
     l_file = learnings_file or get_learnings_file()
     if not l_file.exists():
@@ -134,8 +154,7 @@ def save_learnings(data: Dict[str, Any], learnings_file: Optional[Path] = None) 
         os.replace(tmp_file, l_file)
 
 def propose_learning(title: str, issue: str, root_cause: str, solution: str, target_skill: str, module: Optional[str] = None, tags: Optional[List[str]] = None, project_root: Optional[str] = None) -> Dict[str, Any]:
-    skills_root = resolve_skills_root(project_root)
-    learnings_file = get_learnings_file(skills_root)
+    _, learnings_file = resolve_learnings_context(project_root)
     
     data = load_learnings(learnings_file)
     proposal_id = f"LRN-{len(data.get('proposals', [])) + len(data.get('applied', [])) + 1:03d}"
@@ -160,8 +179,7 @@ def propose_learning(title: str, issue: str, root_cause: str, solution: str, tar
     return proposal
 
 def approve_learning(proposal_id: str, project_root: Optional[str] = None) -> Dict[str, Any]:
-    skills_root = resolve_skills_root(project_root)
-    learnings_file = get_learnings_file(skills_root)
+    skills_root, learnings_file = resolve_learnings_context(project_root)
     
     data = load_learnings(learnings_file)
     proposal = None
@@ -204,8 +222,7 @@ def approve_learning(proposal_id: str, project_root: Optional[str] = None) -> Di
     return proposal
 
 def reject_learning(proposal_id: str, reason: str = "", project_root: Optional[str] = None) -> Dict[str, Any]:
-    skills_root = resolve_skills_root(project_root)
-    learnings_file = get_learnings_file(skills_root)
+    _, learnings_file = resolve_learnings_context(project_root)
     
     data = load_learnings(learnings_file)
     proposal = None
@@ -228,19 +245,59 @@ def reject_learning(proposal_id: str, reason: str = "", project_root: Optional[s
     print(f"[REJECTED] Learning proposal {proposal_id} marked as REJECTED in {learnings_file}.")
     return proposal
 
+def _load_merged_learnings(project_root: Optional[str] = None) -> Tuple[Path, Dict[str, Any], List[Path]]:
+    """
+    Loads learning store(s). When no explicit project_root/QA_PROJECT_ROOT is given,
+    merges workspace-local learnings (such as <cwd>/.qa-learnings.json) with bundled
+    SYSTEM_ROOT/references/project-learnings.json, deduplicating entries by id.
+    """
+    explicit = project_root or os.environ.get("QA_PROJECT_ROOT")
+    if explicit:
+        try:
+            _, primary_file = resolve_learnings_context(project_root)
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.warning("Unable to resolve project learning store; using bundled fallback: %s", exc)
+            primary_file = get_learnings_file()
+        return primary_file, load_learnings(primary_file), ([primary_file] if primary_file.exists() else [])
+
+    _, primary_file = resolve_learnings_context(None)
+    candidates = [
+        primary_file,
+        Path.cwd().resolve() / ".qa-learnings.json",
+        get_learnings_file(),
+    ]
+    unique_existing: List[Path] = []
+    seen_paths = set()
+    for cand in candidates:
+        resolved = cand.resolve()
+        if resolved not in seen_paths and cand.exists():
+            seen_paths.add(resolved)
+            unique_existing.append(cand)
+
+    merged: Dict[str, Any] = {"proposals": [], "applied": [], "rejected": []}
+    for section in ("proposals", "applied", "rejected"):
+        seen_ids = set()
+        for src in unique_existing:
+            src_data = load_learnings(src)
+            for item in src_data.get(section, []):
+                if not isinstance(item, dict):
+                    continue
+                item_id = item.get("id")
+                if item_id is not None and item_id in seen_ids:
+                    continue
+                if item_id is not None:
+                    seen_ids.add(item_id)
+                merged[section].append(item)
+
+    return primary_file, merged, unique_existing
+
+
 def query_learnings(module_name: Optional[str] = None, target_skill: Optional[str] = None, limit: int = 3, project_root: Optional[str] = None) -> List[Dict[str, Any]]:
     """
     Dynamic Context Injection: Retrieves top active learnings relevant to the target module and skill.
     Injected on-demand into prompt context without polluting static SKILL.md files.
     """
-    try:
-        skills_root = resolve_skills_root(project_root)
-        learnings_file = get_learnings_file(skills_root)
-    except (OSError, ValueError, RuntimeError) as exc:
-        logger.warning("Unable to resolve project learning store; using bundled fallback: %s", exc)
-        learnings_file = get_learnings_file()
-
-    data = load_learnings(learnings_file)
+    _, data, _ = _load_merged_learnings(project_root)
     applied = data.get("applied", [])
 
     matching = []
@@ -266,21 +323,15 @@ def query_learnings(module_name: Optional[str] = None, target_skill: Optional[st
     return matching[:limit]
 
 def list_learnings(as_json: bool = False, project_root: Optional[str] = None) -> None:
-    try:
-        skills_root = resolve_skills_root(project_root)
-        learnings_file = get_learnings_file(skills_root)
-    except (OSError, ValueError, RuntimeError) as exc:
-        logger.warning("Unable to resolve project learning store; using bundled fallback: %s", exc)
-        learnings_file = get_learnings_file()
-
-    data = load_learnings(learnings_file)
+    primary_file, data, loaded_files = _load_merged_learnings(project_root)
     if as_json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
         return
 
     props = data.get("proposals", [])
     apps = data.get("applied", [])
-    print(f"[LEARNINGS from {learnings_file}] Pending: {len(props)} | Applied: {len(apps)}")
+    source_desc = ", ".join(str(p) for p in loaded_files) if loaded_files else str(primary_file)
+    print(f"[LEARNINGS from {source_desc}] Pending: {len(props)} | Applied: {len(apps)}")
     if props:
         print("\nPending Proposals:")
         for p in props:

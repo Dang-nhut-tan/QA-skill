@@ -1,10 +1,6 @@
 ---
 name: testcase-design
-description: >-
-  Designs a coverage-first, risk-tiered test suite where Module Complexity Tiers (Tier S/M/L)
-  activate structured ISTQB techniques (Equivalence Partitioning, Boundary Value Analysis,
-  State Transition, Decision Table, Concurrency/RBAC) without fixed test count quotas. Employs
-  accessible business wording in English, 100% bidirectional traceability, and separates Severity from Priority.
+description: Designs coverage-first ISTQB test cases (EP, BVA, State, Decision Table) in business English with 100% traceability; use at Step 4.
 ---
 
 # Skill: Coverage-First & Risk-Tiered Test Case Design (Step 4)
@@ -19,11 +15,12 @@ description: >-
 * **Required:**
   * Updated `module-context.md` (containing confirmed rules and resolved gaps).
   * `.qa-state.json`.
-* **References:**
+* **References** *(resolve any file from external workspaces via `qa-agent path <rel-path>`)*:
   * `references/severity-guidelines.md`
   * `references/risk-based-coverage-matrix.md`
   * `references/testcase-quality-checklist.md`
   * `references/business-terminology-guide.md`
+  * `references/traceability-guide.md`
 
 ## 3. Prerequisites
 * Module context, verified gaps/guards, and runtime evidence from Step 3 are available without unresolved blocking contradictions.
@@ -87,7 +84,7 @@ description: >-
 
 ### 4.4. Bidirectional Traceability & Grey-Box Independent Path Coverage Contract
 * **Step 4.4.1 — Extract White-Box Independent Paths from `module-context.md`:**
-  * Run `python scripts/path_coverage_validator.py --analyze module-context.md` to compute McCabe Cyclomatic Complexity $V(G) = E - N + 2P$ and enumerate basis independent paths (`PATH-01`, `PATH-02`...).
+  * Run `qa-agent path-coverage --analyze module-context.md` to compute McCabe Cyclomatic Complexity $V(G) = E - N + 2P$ and enumerate basis independent paths (`PATH-01`, `PATH-02`...).
   * Every feasible `PATH-xx` MUST be covered by $\ge 1$ test case (referenced in `path_ref` or `requirement_ref`, e.g., `PATH-01 / SPEC-AU-01`). Any impossible branch MUST be explicitly justified in `infeasible_paths` with a concrete `reason`.
   * **Merge Overlaps (Zero Duplicates):** When a White-Box path (e.g., `PATH-01` happy path) overlaps with a Black-Box flow, merge them into **ONE** test case carrying both references — NEVER create two rows with identical steps & test data.
   * **Strict Grey-Box Superset Invariant:** Add distinct Black-Box test cases (BVA, EP, Decision Table, Negative/Error Guessing) targeting missing validations or boundary traps so that after deduplication: `total_unique_testcases > white_box_baseline_count`.
@@ -96,10 +93,10 @@ description: >-
     1. **Forward Coverage:** 100% of declared and critical requirements in `module-context.md` have $\ge 1$ test case (`orphan_requirements_count == 0`).
     2. **Backward Grounding:** 100% of test cases ground their `Requirement Reference` in verified spec tags or AST code symbols (`orphan_testcases_count == 0`). Zero fabricated tests.
     3. **Deduplication:** Zero duplicate test cases with identical objectives and actions (`duplicate_groups_count == 0`).
-  * Data authored in this step is validated by Step 5 (`testcase-review-export`) via both `scripts/traceability_validator.py` and `scripts/path_coverage_validator.py`, which enforce an export blocker if any gate fails.
+  * Data authored in this step is validated by Step 5 (`testcase-review-export`) via both `qa-agent traceability` and `qa-agent path-coverage`, which enforce an export blocker if any gate fails.
 
 ### 4.5. Transition Workflow State
-* Invoke: `python scripts/state_manager.py transition TESTCASE_REVIEW "Generated dynamic risk-based test cases with 100% Traceability and Business-Friendly Wording"`.
+* Invoke: `qa-agent state transition TESTCASE_REVIEW "Generated dynamic risk-based test cases with 100% Traceability and Business-Friendly Wording"`.
 
 ## 5. Expected Outputs
 * Structured dataset conforming to the 13-column schema driven by Coverage-First + Risk-Tiered ISTQB Techniques (EP, BVA, State Transition, Decision Table as activated by Tier S/M/L, with zero fixed count quotas).

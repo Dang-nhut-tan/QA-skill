@@ -15,6 +15,7 @@ Supports:
 import sys
 import os
 import re
+import ast
 import json
 import sqlite3
 import logging
@@ -171,18 +172,7 @@ class BaseLanguageASTAdapter(ABC):
 
     language: str
     extensions: Tuple[str, ...]
-
-    @abstractmethod
-    def discover(self, repo_path: Path, action: str, scope_hint: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Return normalized candidate dictionaries for one business action."""
-        raise NotImplementedError
-
-
-class JavaScriptTypeScriptASTAdapter(BaseLanguageASTAdapter):
-    """Active adapter for JavaScript/TypeScript fallback scanning."""
-
-    language = "javascript-typescript"
-    extensions = (".js", ".jsx", ".mjs", ".ts", ".tsx", ".vue")
+    _IGNORED_DIRS = {".git", ".codegraph", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "target"}
 
     def __init__(self, synonyms: Optional[Dict[str, List[str]]] = None):
         self.synonyms = synonyms or {}
@@ -198,17 +188,74 @@ class JavaScriptTypeScriptASTAdapter(BaseLanguageASTAdapter):
                 for s in syns_lower:
                     if len(s) >= 3:
                         terms.add(s)
-        return list(terms)
+                        terms.add(s.replace("_", ""))
+        filtered = [t for t in terms if len(t) >= 2]
+        return filtered or ([action_clean] if action_clean else [])
+
+    @staticmethod
+    def _matches_search_terms(symbol_name: str, search_terms: List[str]) -> bool:
+        if not symbol_name or not search_terms:
+            return False
+        name_lower = symbol_name.lower()
+        name_compact = name_lower.replace("_", "")
+        return any(t in name_lower or t in name_compact for t in search_terms)
+
+    def _iter_target_files(
+        self,
+        repo_path: Path,
+        scope_hint: Optional[str] = None,
+        extra_dirs: Tuple[str, ...] = (),
+        include_root_files: bool = False,
+    ) -> List[Path]:
+        target_dirs: List[str] = []
+        if scope_hint:
+            target_dirs.append(scope_hint)
+        target_dirs.extend(PAGE_OBJECT_DIRS)
+        target_dirs.extend(extra_dirs)
+
+        seen_files = set()
+        results: List[Path] = []
+        for td in target_dirs:
+            dir_p = (repo_path / td).resolve()
+            if not dir_p.is_dir():
+                continue
+            for root, dirnames, files in os.walk(dir_p):
+                dirnames[:] = sorted(d for d in dirnames if d not in self._IGNORED_DIRS)
+                for fname in sorted(files):
+                    if not fname.endswith(self.extensions):
+                        continue
+                    f_path = (Path(root) / fname).resolve()
+                    if f_path not in seen_files:
+                        seen_files.add(f_path)
+                        results.append(f_path)
+
+        if include_root_files and repo_path.is_dir():
+            for f_path in sorted(repo_path.iterdir()):
+                if f_path.is_file() and f_path.name.endswith(self.extensions):
+                    resolved = f_path.resolve()
+                    if resolved not in seen_files:
+                        seen_files.add(resolved)
+                        results.append(resolved)
+        return results
+
+    @abstractmethod
+    def discover(self, repo_path: Path, action: str, scope_hint: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Return normalized candidate dictionaries for one business action."""
+        raise NotImplementedError
+
+
+class JavaScriptTypeScriptASTAdapter(BaseLanguageASTAdapter):
+    """Active adapter for JavaScript/TypeScript fallback scanning."""
+
+    language = "javascript-typescript"
+    extensions = (".js", ".jsx", ".mjs", ".ts", ".tsx", ".vue")
 
     def discover(self, repo_path: Path, action: str, scope_hint: Optional[str] = None) -> List[Dict[str, Any]]:
         candidates = []
         search_terms = self.get_search_terms(action)
         action_pattern = "|".join(re.escape(t) for t in sorted(search_terms, key=len, reverse=True))
 
-        target_dirs = list(PAGE_OBJECT_DIRS)
-        if scope_hint:
-            target_dirs.insert(0, scope_hint)
-
+        resolved_repo = repo_path.resolve()
         p_patterns = [
             re.compile(rf'(?:async\s+)?([a-zA-Z0-9_$]*(?:{action_pattern})[a-zA-Z0-9_$]*)\s*\((.*?)\)\s*(?::\s*[^{{]+)?\{{', re.IGNORECASE | re.DOTALL),
             re.compile(rf'(?:export\s+)?(?:const|let|var)\s+([a-zA-Z0-9_$]*(?:{action_pattern})[a-zA-Z0-9_$]*)\s*=\s*(?:async\s*)?\((.*?)\)\s*(?::\s*[^=]+)?=>', re.IGNORECASE | re.DOTALL),
@@ -217,52 +264,251 @@ class JavaScriptTypeScriptASTAdapter(BaseLanguageASTAdapter):
 
         seen_candidates = set()
 
-        for td in target_dirs:
-            dir_p = repo_path / td
-            if not dir_p.is_dir():
-                continue
-            for root, _, files in os.walk(dir_p):
-                for f in files:
-                    if f.endswith(self.extensions):
-                        f_path = Path(root) / f
-                        try:
-                            content = f_path.read_text(encoding="utf-8", errors="ignore")
-                            rel_p = f_path.relative_to(repo_path).as_posix()
-                            total_lines = content.count("\n") + 1
+        for f_path in self._iter_target_files(resolved_repo, scope_hint=scope_hint):
+            try:
+                content = f_path.read_text(encoding="utf-8", errors="ignore")
+                rel_p = f_path.relative_to(resolved_repo).as_posix()
+                total_lines = content.count("\n") + 1
 
-                            for p_regex in p_patterns:
-                                for match in p_regex.finditer(content):
-                                    m_name = match.group(1).replace("async", "").strip()
-                                    if not m_name or not any(t in m_name.lower() for t in search_terms):
-                                        continue
+                for p_regex in p_patterns:
+                    for match in p_regex.finditer(content):
+                        m_name = match.group(1).replace("async", "").strip()
+                        if not self._matches_search_terms(m_name, search_terms):
+                            continue
 
-                                    start_pos = match.start()
-                                    start_line = content[:start_pos].count("\n") + 1
-                                    cand_key = f"{rel_p}:{m_name}:{start_line}"
-                                    if cand_key in seen_candidates:
-                                        continue
-                                    seen_candidates.add(cand_key)
+                        start_pos = match.start()
+                        start_line = content[:start_pos].count("\n") + 1
+                        cand_key = f"{rel_p}:{m_name}:{start_line}"
+                        if cand_key in seen_candidates:
+                            continue
+                        seen_candidates.add(cand_key)
 
-                                    sig_raw = match.group(0).rstrip("{").strip()
-                                    sig_compact = " ".join(line.strip() for line in sig_raw.splitlines())
+                        sig_raw = match.group(0).rstrip("{").strip()
+                        sig_compact = " ".join(line.strip() for line in sig_raw.splitlines())
 
-                                    candidates.append({
-                                        "id": f"fallback:{rel_p}:{start_line}",
-                                        "kind": "method/function",
-                                        "name": m_name,
-                                        "qualified_name": f"{rel_p}::{m_name}",
-                                        "file_path": rel_p,
-                                        "start_line": start_line,
-                                        "end_line": min(find_block_end(content, start_pos), total_lines),
-                                        "signature": sig_compact,
-                                        "docstring": "",
-                                        "is_exported": "export" in sig_compact,
-                                        "source": "fallback_ast_scan"
-                                    })
-                        except (OSError, UnicodeError) as exc:
-                            logger.warning("Unable to inspect fallback source %s: %s", f_path, exc)
+                        candidates.append({
+                            "id": f"fallback:{rel_p}:{start_line}",
+                            "kind": "method/function",
+                            "name": m_name,
+                            "qualified_name": f"{rel_p}::{m_name}",
+                            "file_path": rel_p,
+                            "start_line": start_line,
+                            "end_line": min(find_block_end(content, start_pos), total_lines),
+                            "signature": sig_compact,
+                            "docstring": "",
+                            "is_exported": "export" in sig_compact,
+                            "source": "fallback_ast_scan"
+                        })
+            except (OSError, UnicodeError) as exc:
+                logger.warning("Unable to inspect fallback source %s: %s", f_path, exc)
 
         return candidates
+
+
+class PythonASTAdapter(BaseLanguageASTAdapter):
+    """AST-based fallback adapter for Python modules, Page Objects, and test helpers."""
+
+    language = "python"
+    extensions = (".py",)
+    DEFAULT_SCAN_DIRS = ("src", "app", "tests")
+
+    @staticmethod
+    def _format_arg(arg: ast.arg, default: Optional[ast.expr] = None) -> str:
+        rendered = arg.arg
+        if arg.annotation is not None:
+            rendered += f": {ast.unparse(arg.annotation)}"
+        if default is not None:
+            rendered += f" = {ast.unparse(default)}"
+        return rendered
+
+    @classmethod
+    def _format_python_signature(cls, node: ast.AST) -> str:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return ""
+        args = node.args
+        params: List[str] = []
+
+        positional = list(args.posonlyargs) + list(args.args)
+        pad = len(positional) - len(args.defaults)
+        padded_defaults: List[Optional[ast.expr]] = [None] * max(0, pad) + list(args.defaults)
+
+        for idx, (arg, default) in enumerate(zip(positional, padded_defaults)):
+            params.append(cls._format_arg(arg, default))
+            if args.posonlyargs and idx == len(args.posonlyargs) - 1:
+                params.append("/")
+
+        if args.vararg is not None:
+            params.append(f"*{cls._format_arg(args.vararg)}")
+        elif args.kwonlyargs:
+            params.append("*")
+
+        for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+            params.append(cls._format_arg(arg, default))
+
+        if args.kwarg is not None:
+            params.append(f"**{cls._format_arg(args.kwarg)}")
+
+        prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+        ret = f" -> {ast.unparse(node.returns)}" if node.returns is not None else ""
+        sig = f"{prefix} {node.name}({', '.join(params)}){ret}"
+        return " ".join(sig.split())
+
+    def _collect_nodes(
+        self,
+        stmts: List[ast.stmt],
+        rel_p: str,
+        search_terms: List[str],
+        class_name: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        found: List[Dict[str, Any]] = []
+        for node in stmts:
+            if isinstance(node, ast.ClassDef):
+                nested_cls = f"{class_name}.{node.name}" if class_name else node.name
+                found.extend(self._collect_nodes(node.body, rel_p, search_terms, class_name=nested_cls))
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not self._matches_search_terms(node.name, search_terms):
+                    continue
+                start_line = node.lineno
+                end_line = getattr(node, "end_lineno", None) or start_line
+                qualified = f"{rel_p}::{class_name}.{node.name}" if class_name else f"{rel_p}::{node.name}"
+                found.append({
+                    "id": f"fallback:{rel_p}:{start_line}",
+                    "kind": "method" if class_name else "function",
+                    "name": node.name,
+                    "qualified_name": qualified,
+                    "file_path": rel_p,
+                    "start_line": start_line,
+                    "end_line": end_line,
+                    "signature": self._format_python_signature(node),
+                    "docstring": ast.get_docstring(node) or "",
+                    "is_exported": not node.name.startswith("_"),
+                    "source": "fallback_ast_scan",
+                })
+        return found
+
+    def discover(self, repo_path: Path, action: str, scope_hint: Optional[str] = None) -> List[Dict[str, Any]]:
+        candidates: List[Dict[str, Any]] = []
+        search_terms = self.get_search_terms(action)
+        if not search_terms:
+            return candidates
+
+        resolved_repo = repo_path.resolve()
+        for f_path in self._iter_target_files(
+            resolved_repo,
+            scope_hint=scope_hint,
+            extra_dirs=self.DEFAULT_SCAN_DIRS,
+            include_root_files=True,
+        ):
+            try:
+                content = f_path.read_text(encoding="utf-8", errors="ignore")
+                tree = ast.parse(content, filename=str(f_path))
+                rel_p = f_path.relative_to(resolved_repo).as_posix()
+                candidates.extend(self._collect_nodes(tree.body, rel_p, search_terms))
+            except SyntaxError as exc:
+                logger.debug("Skipping Python file with syntax error %s: %s", f_path, exc)
+            except (OSError, UnicodeError, ValueError) as exc:
+                logger.warning("Unable to inspect Python fallback source %s: %s", f_path, exc)
+
+        return candidates
+
+
+class JVMGoPHPASTAdapter(BaseLanguageASTAdapter):
+    """Fallback declaration scanner for Go, Java, C#, and PHP repositories."""
+
+    language = "go-java-csharp-php"
+    extensions = (".go", ".java", ".cs", ".php")
+    DEFAULT_SCAN_DIRS = ("src", "app", "tests", "internal", "pkg", "cmd", "handlers", "controllers", "services")
+    _CONTROL_KEYWORDS = {
+        "if", "else", "for", "foreach", "while", "switch", "catch",
+        "using", "lock", "synchronized", "return", "new", "throw", "try",
+    }
+    _PATTERNS_BY_EXT = {
+        ".go": re.compile(
+            r'^[ \t]*func\s+(?:\([^)]*\)\s*)?([a-zA-Z_]\w*)(?:\[[^\]]*\])?\s*\(([^)]*)\)[^{;]*?\{',
+            re.MULTILINE | re.DOTALL,
+        ),
+        ".php": re.compile(
+            r'^[ \t]*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?\s*([a-zA-Z_]\w*)\s*\(([^)]*)\)\s*(?::\s*[^{;]+?)?\{',
+            re.MULTILINE | re.IGNORECASE,
+        ),
+        ".java": re.compile(
+            r'^[ \t]*(?:(?:public|private|protected|static|final|abstract|synchronized|native|default)\s+)*(?:[\w<>\[\],.?]+\s+)+([a-zA-Z_]\w*)\s*(?:<[^>]+>)?\s*\(([^)]*)\)\s*(?:throws\s+[^{;]+?)?\{',
+            re.MULTILINE,
+        ),
+        ".cs": re.compile(
+            r'^[ \t]*(?:(?:public|private|protected|internal|static|virtual|override|abstract|async|sealed|extern|partial)\s+)*(?:[\w<>\[\],.?]+\s+)+([a-zA-Z_]\w*)\s*(?:<[^>]+>)?\s*\(([^)]*)\)\s*(?:where\s+[^{;]+?)?\{',
+            re.MULTILINE,
+        ),
+    }
+
+    def discover(self, repo_path: Path, action: str, scope_hint: Optional[str] = None) -> List[Dict[str, Any]]:
+        candidates: List[Dict[str, Any]] = []
+        search_terms = self.get_search_terms(action)
+        if not search_terms:
+            return candidates
+
+        resolved_repo = repo_path.resolve()
+        seen_candidates = set()
+
+        for f_path in self._iter_target_files(
+            resolved_repo,
+            scope_hint=scope_hint,
+            extra_dirs=self.DEFAULT_SCAN_DIRS,
+            include_root_files=True,
+        ):
+            ext = f_path.suffix.lower()
+            decl_regex = self._PATTERNS_BY_EXT.get(ext)
+            if decl_regex is None:
+                continue
+            try:
+                content = f_path.read_text(encoding="utf-8", errors="ignore")
+                rel_p = f_path.relative_to(resolved_repo).as_posix()
+                total_lines = content.count("\n") + 1
+
+                for match in decl_regex.finditer(content):
+                    m_name = match.group(1).strip()
+                    if not m_name or m_name.lower() in self._CONTROL_KEYWORDS:
+                        continue
+                    if not self._matches_search_terms(m_name, search_terms):
+                        continue
+
+                    raw_match = match.group(0)
+                    leading_ws = len(raw_match) - len(raw_match.lstrip())
+                    actual_start = match.start() + leading_ws
+                    start_line = content[:actual_start].count("\n") + 1
+                    cand_key = f"{rel_p}:{m_name}:{start_line}"
+                    if cand_key in seen_candidates:
+                        continue
+                    seen_candidates.add(cand_key)
+
+                    sig_raw = raw_match[leading_ws:].rstrip("{").strip()
+                    sig_compact = " ".join(line.strip() for line in sig_raw.splitlines())
+                    if ext == ".go":
+                        is_exported = m_name[0].isupper()
+                    elif ext == ".php":
+                        sig_lower = sig_compact.lower()
+                        is_exported = not ("private " in sig_lower or "protected " in sig_lower)
+                    else:
+                        is_exported = "public" in sig_compact.lower()
+
+                    candidates.append({
+                        "id": f"fallback:{rel_p}:{start_line}",
+                        "kind": "method/function",
+                        "name": m_name,
+                        "qualified_name": f"{rel_p}::{m_name}",
+                        "file_path": rel_p,
+                        "start_line": start_line,
+                        "end_line": min(find_block_end(content, actual_start), total_lines),
+                        "signature": sig_compact,
+                        "docstring": "",
+                        "is_exported": is_exported,
+                        "source": "fallback_ast_scan",
+                    })
+            except (OSError, UnicodeError, ValueError) as exc:
+                logger.warning("Unable to inspect fallback source %s: %s", f_path, exc)
+
+        return candidates
+
 
 class MethodDiscoveryEngine:
     def __init__(self, repo_path: Path):
@@ -276,7 +522,9 @@ class MethodDiscoveryEngine:
         self._conn = None
         self.synonyms = self._load_synonyms()
         self.adapters: List[BaseLanguageASTAdapter] = [
-            JavaScriptTypeScriptASTAdapter(synonyms=self.synonyms)
+            JavaScriptTypeScriptASTAdapter(synonyms=self.synonyms),
+            PythonASTAdapter(synonyms=self.synonyms),
+            JVMGoPHPASTAdapter(synonyms=self.synonyms),
         ]
 
     def _load_synonyms(self) -> Dict[str, List[str]]:

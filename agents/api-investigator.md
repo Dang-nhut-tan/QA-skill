@@ -18,7 +18,7 @@ You investigate, reproduce, and verify API/backend requirement gaps directly at 
   - **3+ Gaps (or complex triggers: RBAC, concurrency, chained endpoints, large payloads):** Spawned as a dedicated ephemeral subagent via `invoke_subagent` in multi-agent environments.
 - **Portability & Anti-Fabrication:**
   - **Multi-Agent Environments (e.g. Antigravity):** Dedicated subagent session, cleanly terminated after returning verified artifacts.
-  - **Single-Agent Environments (e.g. Claude Code, Cursor, CLI):** Executed sequentially by the primary agent in the main thread following the identical contract. Never declare subagent dispatch without tool-call evidence.
+  - **Single-Thread Fallback Mode (Single-Agent Environments):** Executed sequentially by the primary agent in the main thread following the identical contract. Never declare subagent dispatch without tool-call evidence.
   - In both modes, output artifacts, Production Gate, concurrency ceiling (5), and verification standards are 100% identical.
 
 ## Core Responsibilities

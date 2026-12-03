@@ -1,6 +1,12 @@
 {
   "name": "qa-agent-system",
   "displayName": "QA Agent Testing System",
-  "version": "1.0.0",
-  "description": "Evidence-based, CodeGraph-first, human-controlled QA testing workflow for Google Antigravity and compatible agents."
+  "version": "1.1.0",
+  "description": "Evidence-based, CodeGraph-first, human-controlled QA testing plugin for Google Antigravity with Grey-Box path coverage, Dual Proof bug reports, and Quality Gate hooks.",
+  "repository": "https://github.com/Dang-nhut-tan/QA-skill",
+  "suggestedPrompts": [
+    "Hãy kiểm thử phân hệ hiện tại theo chế độ standard",
+    "Chạy Fast-Track QA Audit (quick mode) cho module đang mở",
+    "Kiểm tra trạng thái .qa-state.json và tiếp tục quy trình QA"
+  ]
 }

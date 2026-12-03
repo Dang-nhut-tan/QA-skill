@@ -1,7 +1,10 @@
-# CODEX.md — BỐI CẢNH DỰ ÁN & QUY TẮC VẬN HÀNH DÀNH CHO CODEX / CODING AGENT
+# CODEX.md — ARCHIVAL CONTRIBUTOR GUIDE FOR GOOGLE ANTIGRAVITY CODING AGENTS
 
-> **Dành cho:** Codex, Claude Code, Antigravity Subagents và các Coding Agents tham gia phát triển, bảo trì hoặc thực thi bộ kỹ năng `qa-agent-system`.
-> **Mục tiêu:** Cung cấp đầy đủ bối cảnh kiến trúc, nguyên tắc thép, chuỗi trạng thái và các lệnh kiểm thử để bất kỳ agent nào khi đọc file này đều hiểu ngay hệ thống và làm việc chuẩn xác, không suy đoán.
+> [!NOTE]
+> **Tài liệu lưu trữ dành cho Contributor (Archival Contributor Guide):** `qa-agent-system` được đóng gói và tối ưu **độc quyền cho Google Antigravity** (`rules/AGENTS.md`, `plugin.json`, `hooks.json`, `AGENTS.md`). File này được giữ lại làm tài liệu tham khảo kiến trúc nội bộ cho Google Antigravity Coding Agents và contributors; khi vận hành thực tế trên workspace khách hàng, ưu tiên nạp [`rules/AGENTS.md`](rules/AGENTS.md) và [`AGENTS.md`](AGENTS.md).
+
+> **Dành cho:** Google Antigravity Subagents và các Coding Agents tham gia phát triển, bảo trì hoặc kiểm thử bộ kỹ năng `qa-agent-system`.
+> **Mục tiêu:** Cung cấp đầy đủ bối cảnh kiến trúc, nguyên tắc vận hành, chuỗi trạng thái và các lệnh kiểm thử chuẩn xác qua CLI `qa-agent`.
 
 ---
 
@@ -9,8 +12,8 @@
 
 - **Tên dự án:** `qa-agent-system`
 - **Bản chất:** Hệ thống AI QA Copilot có kỷ luật cao, hoạt động theo nguyên tắc **"Bằng chứng trước, kết luận sau"**, chống báo lỗi ảo, tập trung tìm kiếm **Điểm Bất Cập Kỹ Thuật** và **Điểm Gây Ức Chế Người Dùng (User Friction)**, vận hành dưới sự kiểm soát an toàn của con người (Human Gate).
-- **Ngôn ngữ & Nền tảng:** Python 3.12+ (`scripts/`, `tests/`), Node.js v24+ / Playwright CLI (`tests/`, `playwright.config.js`), OpenPyXL (Excel generation), SQLite (CodeGraph AST caching).
-- **Vị trí gốc:** `C:\Users\TAN\.gemini\config\plugins\qa-agent-system`
+- **Ngôn ngữ & Nền tảng:** Python 3.10+ (`scripts/`, `tests/`), Node.js v20+ / Playwright CLI (`tests/`, `playwright.config.js`), OpenPyXL (Excel generation), SQLite (CodeGraph AST caching).
+- **Vị trí cài đặt plugin mặc định:** `~/.gemini/config/plugins/qa-agent-system`
 - **Kho mã nguồn:** `https://github.com/Dang-nhut-tan/QA-skill.git` (nhánh `main`)
 
 ---
@@ -31,35 +34,49 @@ qa-agent-system/
 │   ├── automation-readiness/          # Step 6.1: Bộ lọc chỉ nhận testcase "Automation Ready = Yes"
 │   ├── automation-implementation/     # Step 6.2: Viết test automation Playwright chuẩn Senior Dev
 │   ├── test-execution-debugging/      # Step 7: Chạy CLI, tự động sửa lỗi locator tối đa 2 lần
-│   ├── continuous-learning/           # Step 7+: Đề xuất bài học kinh nghiệm, chờ Bi duyệt để nạp
+│   ├── continuous-learning/           # Step 7+: Đề xuất bài học kinh nghiệm, chờ người dùng duyệt để nạp
 │   └── workflow-orchestrator/         # Điều phối toàn bộ vòng đời, quản lý state machine
-├── scripts/                           # Bộ công cụ thực thi cốt lõi (Core Python Engines)
-│   ├── quality_gate.py                # Cổng kiểm soát chất lượng AI Coding Quality Gate (5 nhóm rules)
-│   ├── lint_test_code.py              # Bộ linter tĩnh: PW-001..005, SEC-001..002, PY-001..003, ARCH-001..002
-│   ├── quick_audit.py                 # Động cơ Fast-Track QA Audit v2 (JIT AST, 5 nhóm bất cập, <= 60s)
-│   ├── state_manager.py               # Quản lý file .qa-state.json, FSM 14 trạng thái, lock file, redaction
-│   ├── codegraph_discovery.py         # Engine tìm kiếm Page Object, AST scanner, fallback đa ngôn ngữ
-│   ├── export_testcases.py            # Xuất dữ liệu testcase thành file Excel 3-sheet có format Pastel Pill
-│   ├── read_approved_testcases.py     # Đọc ngược file Excel sau khi người dùng duyệt và chỉnh sửa
-│   ├── traceability_validator.py      # Kiểm toán ma trận truy vết hai chiều (Forward & Backward)
-│   ├── path_coverage_validator.py     # Kiểm toán bao phủ đường dẫn độc lập Grey-Box (Mermaid V(G) + Zero Duplicates + Superset)
-│   └── validate_system.py             # Script kiểm toán kiến trúc 9 bước (0 false PASS)
+├── scripts/                           # Bộ công cụ thực thi cốt lõi (gọi qua CLI `qa-agent <subcommand>`)
+│   ├── cli.py                         # Cổng CLI hợp nhất xuyên workspace (`qa-agent`)
+│   ├── antigravity_hook.py            # Hook SessionStart & PreToolUse (qua `qa-agent-hook` / `hooks.json`)
+│   ├── quality_gate.py                # Cổng kiểm soát chất lượng AI Coding Quality Gate (`qa-agent quality-gate`)
+│   ├── lint_test_code.py              # Bộ linter tĩnh (`qa-agent lint`): PW/SEC/PY/ARCH/QA rules
+│   ├── quick_audit.py                 # Động cơ Fast-Track QA Audit v2 (`qa-agent quick-audit`)
+│   ├── state_manager.py               # Quản lý `.qa-state*.json`, FSM 14 trạng thái (`qa-agent state`)
+│   ├── codegraph_discovery.py         # Engine tìm kiếm Page Object, AST scanner đa ngôn ngữ (`qa-agent discover`)
+│   ├── codegraph_preflight.py         # Kiểm tra sức khỏe CodeGraph index (`qa-agent preflight`)
+│   ├── export_testcases.py            # Xuất dữ liệu testcase ra Excel 3-sheet (`qa-agent export-testcases`)
+│   ├── read_approved_testcases.py     # Đọc ngược file Excel sau khi duyệt (`qa-agent read-approved`)
+│   ├── traceability_validator.py      # Kiểm toán ma trận truy vết hai chiều (`qa-agent traceability`)
+│   ├── path_coverage_validator.py     # Kiểm toán bao phủ đường dẫn Grey-Box (`qa-agent path-coverage`)
+│   ├── verify_and_embed_images.py     # Kiểm tra & chuẩn hóa ảnh bằng chứng (`qa-agent verify-images`)
+│   ├── learn_manager.py               # Quản lý bài học dự án (`qa-agent learn`)
+│   ├── token_benchmark.py             # Đo lường token & telemetry (`qa-agent benchmark`)
+│   └── validate_system.py             # Script kiểm toán kiến trúc 9 bước (`qa-agent validate`)
 ├── references/                        # Biểu mẫu, schema và tài liệu tham chiếu chuẩn
 │   ├── workflow-state-schema.json     # JSON Schema chuẩn hóa cho .qa-state.json
 │   ├── excel-testcases-template.xlsx  # File mẫu Excel chuẩn 3 sheets, 13 cột
 │   ├── requirement-gaps-template.md   # Biểu mẫu báo cáo GAP, Điểm Bất Cập và Guard
 │   └── risk-based-coverage-matrix.md  # Định nghĩa số lượng test case theo độ phức tạp (Tier S/M/L)
-├── tests/                             # Bộ kiểm thử hồi quy & kịch bản thực nghiệm (142 bài tests)
-│   ├── test_quality_gate_regression.py# 15 bài test hồi quy AI Coding Quality Gate & Lint Rules
-│   ├── test_quick_audit_regression.py # 15 bài test hồi quy Fast-Track QA Audit v2
-│   ├── test_qa_skills_regression.py   # 56 bài unit test kiểm tra contract của toàn bộ skill
-│   ├── test_codegraph_upgrades.py     # 30 bài test AST discovery, classification & token benchmark
-│   ├── test_adaptive_level4.py        # 11 bài test cô lập trạng thái đa phân hệ và JIT AST Level 4
-│   ├── test_golden_e2e_pipeline.py    # 15 bài kiểm thử hành vi end-to-end trên filesystem thật
+├── rules/                             # Quy tắc luôn nạp nhẹ cho Google Antigravity
+│   └── AGENTS.md                      # Activation Scope Guard & bảng lệnh `qa-agent`
+├── tests/                             # Bộ kiểm thử hồi quy pytest & Playwright E2E
+│   ├── test_antigravity_native.py     # Kiểm thử plugin manifest, hooks, rules & cross-workspace CLI
+│   ├── test_cross_workspace_fixes.py  # Kiểm thử cô lập workspace cho quality-gate, learn-manager & `qa-agent path`
+│   ├── test_hook_and_ast_fixes.py     # Kiểm thử hook cp1252, PW-002 floating promise & AST đa ngôn ngữ
+│   ├── test_quality_gate_regression.py# Kiểm thử hồi quy AI Coding Quality Gate & Lint Rules
+│   ├── test_quick_audit_regression.py # Kiểm thử hồi quy Fast-Track QA Audit v2
+│   ├── test_qa_skills_regression.py   # Kiểm thử hợp đồng của toàn bộ 13 skills
+│   ├── test_codegraph_upgrades.py     # Kiểm thử AST discovery, classification & token benchmark
+│   ├── test_adaptive_level4.py        # Kiểm thử cô lập trạng thái đa phân hệ và JIT AST Level 4
+│   ├── test_golden_e2e_pipeline.py    # Kiểm thử hành vi end-to-end trên filesystem thật
 │   ├── smoke.spec.js                  # Playwright smoke test khởi chạy trình duyệt thật
 │   └── fixtures/                      # App mẫu đối chứng (order-app.html, order.ts, order.page.ts)
 ├── AGENTS.md                          # Hướng dẫn phân nhiệm agent toàn cục
-├── CODEX.md                           # File này — cẩm nang bối cảnh toàn diện cho Codex
+├── CODEX.md                           # File này — archival contributor guide cho Google Antigravity Coding Agents
+├── plugin.json                        # Manifest Google Antigravity Plugin
+├── hooks.json                         # Khai báo SessionStart & PreToolUse hooks
+├── pyproject.toml                     # Cấu hình đóng gói `qa_agent_system` & entry points `qa-agent`
 └── playwright.config.js               # Cấu hình Playwright CLI (testDir, reporter, parallel)
 ```
 
@@ -132,20 +149,20 @@ flowchart TD
 
 ## 6. CÁC NGUYÊN TẮC THÉP BẮT BUỘC (NON-NEGOTIABLE GUARDRAILS)
 
-Khi Codex thực thi mã nguồn hoặc kịch bản kiểm thử, **BẮT BUỘC TUÂN THỦ 100% CÁC NGUYÊN TẮC SAU**:
+Khi Coding Agent thực thi mã nguồn hoặc kịch bản kiểm thử, **BẮT BUỘC TUÂN THỦ 100% CÁC NGUYÊN TẮC SAU**:
 
 1. **Nguyên tắc Chứng cứ (Zero Hallucination / Evidence-First):**
    - Tuyệt đối CẤM báo test "PASS" nếu chưa chạy CLI và nhận exit code 0.
    - Phân biệt rõ: Điều xác nhận từ code, điều thấy khi chạy thật, và điều chỉ là suy đoán.
 2. **Cổng kiểm soát của Con người (Human Gate):**
-   - Sau khi xuất file Excel tại Step 5, hệ thống **bắt buộc dừng lại** ở trạng thái `WAITING_FOR_APPROVED_TESTCASES` và hỏi Bi (Tân): *"Bạn có hài lòng với bộ testcase hiện tại không?"*.
+   - Sau khi xuất file Excel tại Step 5, hệ thống **bắt buộc dừng lại** ở trạng thái `WAITING_FOR_APPROVED_TESTCASES` và hỏi người dùng: *"Bạn có hài lòng với bộ testcase hiện tại không?"*.
    - CẤM tự ý viết mã Playwright automation (Step 6) khi người dùng chưa phê duyệt và cung cấp `approval_token`.
 3. **Cơ chế giữ lại Guard (Valuable Guard Retention):**
    - Nếu kịch bản kiểm thử chứng minh hệ thống đã có phòng thủ hợp lệ (ví dụ: server chặn đúng giá âm trả về 400 Bad Request, hoặc nút bị disable khi số lượng $\le 0$):
    - **TUYỆT ĐỐI CẤM BÁO THÀNH BUG.**
    - Di chuyển script vào `tests/guards/<module>-guard-<id>.spec.ts`, đổi ID thành `GUARD-xxx`, ghi nhận vào `.qa-state.json` và giữ làm regression protection vĩnh viễn.
-4. **Hệ thống AI Coding Quality Gate & Lint Feedback Loop (`scripts/quality_gate.py` & `scripts/lint_test_code.py`):**
-   - Mọi mã nguồn tạo mới/chỉnh sửa bắt buộc đạt `0 BLOCK` qua `python scripts/quality_gate.py <files>` (17 luật thuộc 5 nhóm: `PW-001..005`, `SEC-001..002`, `PY-001..003`, `ARCH-001..002`, `QA-001..005` — xem đặc tả đầy đủ tại `references/quality-gate-rules.md`).
+4. **Hệ thống AI Coding Quality Gate & Lint Feedback Loop (`qa-agent quality-gate` & `qa-agent lint`):**
+   - Mọi mã nguồn tạo mới/chỉnh sửa bắt buộc đạt `0 BLOCK` qua `qa-agent quality-gate <files>` (17 luật thuộc 5 nhóm: `PW-001..005`, `SEC-001..002`, `PY-001..003`, `ARCH-001..002`, `QA-001..005` — xem đặc tả đầy đủ tại `references/quality-gate-rules.md`).
 
 5. **Quy trình AI Auto-Fix Feedback Loop:**
    - Vòng lặp: `Tạo code -> Chạy Quality Gate -> Đọc lỗi -> Sửa đúng nguyên nhân -> Chạy lại Quality Gate -> Chạy test`.
@@ -158,34 +175,33 @@ Khi Codex thực thi mã nguồn hoặc kịch bản kiểm thử, **BẮT BUỘ
 
 7. **Chuẩn hóa Ngôn ngữ:**
    - Schema nội bộ, tài liệu kỹ thuật, test script, tên hàm, enum: **100% English**.
-   - Báo cáo, trao đổi, hỏi ý kiến người dùng Bi (Tân): **Tiếng Việt**.
+   - Báo cáo, trao đổi, hỏi ý kiến người dùng: **Tiếng Việt** (hoặc ngôn ngữ người dùng sử dụng).
    - File Excel bàn giao: Ngôn ngữ nghiệp vụ dễ hiểu (Non-IT Business Phrasing), tách bạch `Severity` (Mức độ nghiêm trọng) khỏi `Priority` (Thứ tự ưu tiên chạy).
 
 ---
 
 ## 7. CÁC LỆNH KIỂM CHỨNG BẮT BUỘC (VERIFICATION COMMANDS)
 
-Trước khi hoàn tất bất kỳ thay đổi code nào trong repo này, Codex bắt buộc phải chạy và bảo đảm các lệnh sau đạt kết quả xanh 100%:
+Trước khi hoàn tất bất kỳ thay đổi code nào trong repo này, Coding Agent bắt buộc phải chạy và bảo đảm các lệnh sau đạt kết quả xanh 100%:
 
 ```powershell
-# 1. Chạy toàn bộ 142 bài unit test hồi quy
-cd "C:\Users\TAN\.gemini\config\plugins\qa-agent-system"
-python -m pytest tests -q
-# Kỳ vọng: 142 passed, 54 subtests passed (100% PASS)
+# 1. Chạy toàn bộ bộ kiểm thử hồi quy pytest
+pytest -v tests/
+# Kỳ vọng: 100% passed, 0 failed
 
 # 2. Chạy kiểm thử trình duyệt thực tế qua Playwright CLI
-npx playwright test
-# Kỳ vọng: 5 passed (trên Chromium thật)
+npx playwright test --project=chromium-desktop
+# Kỳ vọng: 100% passed trên Chromium thật
 
-# 3. Kiểm toán toàn vẹn kiến trúc hệ thống
-python scripts/validate_system.py
-# Kỳ vọng: [SUCCESS] All 9 architectural validations and dry-run tests PASSED! (0 false PASS)
+# 3. Kiểm toán toàn vẹn kiến trúc hệ thống (hỗ trợ chạy từ bất kỳ thư mục nào)
+qa-agent validate --compact
+# Kỳ vọng: [SUCCESS] 9/9 PASS, 0 WARN (Mã thoát 0)
 
 # 4. Kiểm tra AI Coding Quality Gate
-python scripts/quality_gate.py tests/fixtures/browser/order-ui-bug-repro.spec.js
+qa-agent quality-gate tests/fixtures/browser/order-ui-bug-repro.spec.js
 # Kỳ vọng: [SUCCESS] Quality Gate APPROVED: 0 BLOCK violations (Mã thoát 0)
 
 # 5. Kiểm tra quy chuẩn linter mã test
-python scripts/lint_test_code.py tests/fixtures/browser/order-ui-bug-repro.spec.js
+qa-agent lint tests/fixtures/browser/order-ui-bug-repro.spec.js
 # Kỳ vọng: Trả về mã thoát 0, không có vi phạm BLOCK
 ```

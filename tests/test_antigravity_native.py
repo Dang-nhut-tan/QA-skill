@@ -1,0 +1,483 @@
+"""
+tests/test_antigravity_native.py
+Regression suite for Google Antigravity native plugin capabilities:
+- G1: Cross-workspace `qa-agent` & `qa-agent-hook` CLI entry points
+- G2: `rules/AGENTS.md` (no YAML frontmatter, scope guard, team-neutral, CLI mapping) & `plugin.json`
+- G3: `hooks.json` schema & fail-open `antigravity_hook.py` (`SessionStart`, `PreToolUse`)
+"""
+
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from scripts.cli import SUBCOMMANDS, main as cli_main
+from scripts.antigravity_hook import (
+    handle_pre_tool_guard,
+    handle_session_start,
+    is_qa_test_file,
+)
+from scripts.state_manager import WorkflowStateManager
+
+HOOK_SCRIPT = PROJECT_ROOT / "scripts" / "antigravity_hook.py"
+
+
+def test_cli_help_and_unknown_subcommand(capsys):
+    """G1: Verify `qa-agent --help` exits 0 and unknown subcommand exits 2."""
+    rc_help = cli_main(["--help"])
+    out_help = capsys.readouterr().out
+    assert rc_help == 0
+    assert "Usage: qa-agent" in out_help
+    assert "state" in SUBCOMMANDS and "quality-gate" in SUBCOMMANDS
+
+    rc_bad = cli_main(["nonexistent-subcommand"])
+    err_bad = capsys.readouterr().err
+    assert rc_bad == 2
+    assert "Unknown subcommand" in err_bad
+
+
+def test_cli_cross_workspace_execution_from_tmp_path(tmp_path, monkeypatch):
+    """G1: Verify invoking `qa-agent state init/validate` from outside repo root updates caller cwd."""
+    monkeypatch.chdir(tmp_path)
+    assert cli_main(["state", "init", "Billing", '{"repo": "client"}']) == 0
+    assert (tmp_path / ".qa-state-billing.json").exists()
+    assert cli_main(["state", "validate", "--module", "Billing"]) == 0
+
+
+def test_installed_qa_agent_console_script_help():
+    """G1: Verify `qa-agent` console entry point is installed and exits 0."""
+    exe = shutil.which("qa-agent")
+    if not exe:
+        res = subprocess.run(
+            [sys.executable, "-m", "scripts.cli", "--help"],
+            capture_output=True,
+            text=True,
+            cwd=str(PROJECT_ROOT),
+        )
+    else:
+        res = subprocess.run([exe, "--help"], capture_output=True, text=True)
+    assert res.returncode == 0
+    assert "qa-agent" in res.stdout
+
+
+def test_native_rules_agents_md_and_plugin_manifest():
+    """G2: Verify rules/AGENTS.md has no frontmatter, has scope guard & team-neutral wording, and plugin.json follows spec."""
+    rules_path = PROJECT_ROOT / "rules" / "AGENTS.md"
+    assert rules_path.is_file()
+    rules_text = rules_path.read_text(encoding="utf-8")
+    assert not rules_text.lstrip().startswith("---"), "rules/AGENTS.md must not include YAML frontmatter"
+    assert "Activation Scope Guard" in rules_text
+    assert "qa-agent" in rules_text
+    assert "Tan" not in rules_text
+
+    root_agents = (PROJECT_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert "interacting with Tan" not in root_agents
+
+    plugin_data = json.loads((PROJECT_ROOT / "plugin.json").read_text(encoding="utf-8"))
+    allowed_keys = {
+        "name",
+        "displayName",
+        "version",
+        "description",
+        "logo",
+        "suggestedPrompts",
+        "author",
+        "homepage",
+        "repository",
+        "disabled",
+    }
+    assert set(plugin_data.keys()).issubset(allowed_keys)
+    assert len(plugin_data.get("suggestedPrompts", [])) <= 3
+
+
+def test_hooks_json_structure():
+    """G3: Verify hooks.json at plugin root defines SessionStart and PreToolUse on write_file|edit_file."""
+    hooks_path = PROJECT_ROOT / "hooks.json"
+    assert hooks_path.is_file()
+    data = json.loads(hooks_path.read_text(encoding="utf-8"))
+    assert "SessionStart" in data["qa-session-resumption"]
+    pre_groups = data["qa-test-quality-guard"]["PreToolUse"]
+    assert any(g.get("matcher") == "write_file|edit_file" for g in pre_groups)
+
+
+def test_session_start_hook_behavior(tmp_path):
+    """G3: Verify SessionStart returns {} when idle or COMPLETED, and injects card when active."""
+    empty_res = handle_session_start({"workspacePaths": [str(tmp_path)]})
+    assert empty_res == {}
+
+    mgr = WorkflowStateManager(str(tmp_path), module_name="Checkout")
+    mgr.init_state("Checkout", {"root": str(tmp_path)}, execution_mode="standard")
+    active_res = handle_session_start({"workspacePaths": [str(tmp_path)]})
+    assert "injectSteps" in active_res
+    msg = active_res["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "MODULE: Checkout" in msg
+    assert "STATE: INITIALIZED" in msg
+
+    mgr.transition("RUNTIME_INVESTIGATION", "Verify")
+    mgr.transition("COMPLETED", "Done")
+    done_res = handle_session_start({"workspacePaths": [str(tmp_path)]})
+    assert done_res == {}
+
+
+def test_pre_tool_guard_allows_app_and_clean_tests_and_blocks_bad_tests():
+    """G3: Verify PreToolUse guard skips normal app files, allows clean specs, and blocks PW-001/002/004/SEC-001."""
+    assert is_qa_test_file("src/App.tsx") is False
+    assert is_qa_test_file("tests/repro/order-gap-001.spec.ts") is True
+
+    app_payload = {
+        "toolCall": {
+            "name": "write_file",
+            "args": {"Path": "src/App.tsx", "Content": "export const app = 1;"},
+        }
+    }
+    assert handle_pre_tool_guard(app_payload)["decision"] == "allow"
+
+    bad_sleep_snippet = "await page." + "waitForTimeout(2000);"
+    bad_network_snippet = "await page.waitForLoad" + "State('networkidle');"
+    bad_focus_snippet = "test." + "only('focused', async () => {});"
+    for bad in (bad_sleep_snippet, bad_network_snippet, bad_focus_snippet):
+        res = handle_pre_tool_guard({
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": "tests/repro/checkout-gap-01.spec.ts", "Content": bad},
+            }
+        })
+        assert res["decision"] == "deny"
+        assert "Quality Gate" in res["reason"]
+
+    clean_spec = (
+        "test('TC-CHK-001: submits valid cart', async ({ page }) => {\n"
+        "  await expect(page.getByRole('alert')).toBeVisible();\n"
+        "});\n"
+    )
+    clean_res = handle_pre_tool_guard({
+        "toolCall": {
+            "name": "write_file",
+            "args": {"Path": "tests/repro/checkout-gap-01.spec.ts", "Content": clean_spec},
+        }
+    })
+    assert clean_res["decision"] == "allow"
+
+
+def test_hook_subprocess_fail_open_on_invalid_stdin():
+    """G3: Verify malformed stdin JSON never crashes hook and fails open cleanly."""
+    for mode, expected_key in (("session-start", None), ("pre-tool-guard", "allow")):
+        res = subprocess.run(
+            [sys.executable, str(HOOK_SCRIPT), mode],
+            input="{{{invalid-json",
+            capture_output=True,
+            text=True,
+            cwd=str(PROJECT_ROOT),
+        )
+        assert res.returncode == 0
+        parsed = json.loads(res.stdout)
+        if expected_key is None:
+            assert parsed == {}
+        else:
+            assert parsed.get("decision") == expected_key
+
+
+def test_skills_frontmatter_token_budget_and_rules_streamlining():
+    """T1: Verify 13 skill frontmatters and rules/AGENTS.md meet always-on token budget ceilings."""
+    skills_dir = PROJECT_ROOT / "skills"
+    skill_files = sorted(skills_dir.glob("*/SKILL.md"))
+    assert len(skill_files) == 13
+
+    total_desc_chars = 0
+    total_inner_fm_chars = 0
+    for skill_file in skill_files:
+        text = skill_file.read_text(encoding="utf-8")
+        assert text.startswith("---")
+        parts = text.split("---", 2)
+        assert len(parts) >= 3
+        inner_fm = parts[1].strip("\r\n")
+        total_inner_fm_chars += len(inner_fm)
+
+        meta = yaml.safe_load(inner_fm)
+        assert isinstance(meta, dict)
+        assert meta.get("name") == skill_file.parent.name
+        desc = meta.get("description")
+        assert isinstance(desc, str) and desc.strip()
+        assert "\n" not in desc.strip(), f"{skill_file.parent.name} description must be single-line"
+        assert len(desc) <= 165, f"{skill_file.parent.name} description too long: {len(desc)}"
+        total_desc_chars += len(desc)
+
+    assert total_desc_chars <= 2000, f"Parsed description total {total_desc_chars} exceeds 2000 chars"
+    assert total_inner_fm_chars <= 2500, f"Inner YAML frontmatter total {total_inner_fm_chars} exceeds 2500 chars"
+
+    rules_text = (PROJECT_ROOT / "rules" / "AGENTS.md").read_text(encoding="utf-8")
+    assert len(rules_text) <= 1600, f"rules/AGENTS.md length {len(rules_text)} exceeds 1600 chars"
+    assert "quick-audit" in rules_text and "--compact" in rules_text
+
+
+def test_module_intake_no_research_subagent_and_benchmark_scope():
+    """T2: Verify module-intake removes TypeName: research, adds standard CRUD skip, and aligns language rule."""
+    intake_text = (PROJECT_ROOT / "skills" / "module-intake" / "SKILL.md").read_text(encoding="utf-8")
+    assert not re.search(r'TypeName\s*:\s*["\']?research["\']?', intake_text, re.IGNORECASE)
+    assert 'TypeName: "self"' in intake_text
+    assert 'Model: "flash"' in intake_text
+    assert "search_web" in intake_text
+    assert "clear, professional English" not in intake_text
+    assert "Industry Benchmark Scout" in intake_text
+    assert "industry-benchmark-flows.md" in intake_text
+    assert "system-architecture-flows.md" in intake_text
+    assert "CACHE HIT" in intake_text
+    assert "CACHE MISS" in intake_text
+    assert "CRUD" in intake_text
+    assert "rules/AGENTS.md" in intake_text
+
+
+def test_zero_executable_python_scripts_in_skills_and_retain_image_notes():
+    """T3 & T7: Verify 0 executable `python scripts/` calls across 13 skills and retain image script notes."""
+    skill_files = sorted((PROJECT_ROOT / "skills").glob("*/SKILL.md"))
+    assert len(skill_files) == 13
+    hits = []
+    cmd_pattern = re.compile(r"python3?(?:\s+-[^\s]+)*\s+(?:-m\s+scripts\.|scripts/)")
+    for skill_file in skill_files:
+        for line_no, line in enumerate(skill_file.read_text(encoding="utf-8").splitlines(), 1):
+            if cmd_pattern.search(line):
+                hits.append(f"{skill_file.parent.name}:{line_no}: {line.strip()}")
+    assert hits == [], f"Found residual executable python scripts/ commands: {hits}"
+
+    for skill_name in ("gap-reproduction", "playwright-investigation"):
+        text = (PROJECT_ROOT / "skills" / skill_name / "SKILL.md").read_text(encoding="utf-8")
+        assert "qa-agent verify-images" in text
+        assert "verify_and_embed_images.py" in text
+
+    readiness_text = (PROJECT_ROOT / "skills" / "automation-readiness" / "SKILL.md").read_text(encoding="utf-8")
+    assert "qa-agent read-approved <approved_workbook.xlsx> --ready-only -o approved-ready.json" in readiness_text
+
+
+def test_quick_audit_compact_cli_output(tmp_path, monkeypatch, capsys):
+    """T7: Verify `qa-agent quick-audit --compact` writes full report on disk and handles DISCOVERY_INCOMPLETE & OSError."""
+    from scripts.quick_audit import FastTrackQAAuditor
+
+    target_file = tmp_path / "checkout.ts"
+    target_file.write_text(
+        "export async function submitOrder(payload: any) {\n"
+        "  const res = await fetch('/api/orders', { method: 'POST', body: JSON.stringify(payload) });\n"
+        "  return res.json();\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    rc_compact = cli_main([
+        "quick-audit",
+        "--module",
+        "Checkout",
+        "--target",
+        str(target_file),
+        "--workspace",
+        str(tmp_path),
+        "--compact",
+    ])
+    out_compact = capsys.readouterr().out
+    assert rc_compact == 0
+
+    lines = [ln for ln in out_compact.splitlines() if ln.strip()]
+    assert 4 <= len(lines) <= 6, f"Expected <=6 compact summary lines, got {len(lines)}: {lines}"
+    assert "module=Checkout" in out_compact
+    assert "CONFIRMED_BUG=" in out_compact
+    assert "CONFIRMED_GUARD=" in out_compact
+    assert "SUSPECTED=" in out_compact
+    assert "Runtime:" in out_compact
+    assert "Checkout-quick-audit.md" in out_compact
+
+    report_path = tmp_path / "Checkout-quick-audit.md"
+    assert report_path.is_file()
+    assert "# " in report_path.read_text(encoding="utf-8")
+    assert (tmp_path / ".qa-state-checkout.json").is_file()
+
+    # DISCOVERY_INCOMPLETE with --compact
+    rc_missing = cli_main([
+        "quick-audit",
+        "--module",
+        "CheckoutMissing",
+        "--target",
+        str(tmp_path / "nonexistent.ts"),
+        "--workspace",
+        str(tmp_path),
+        "--compact",
+    ])
+    out_missing = capsys.readouterr().out
+    assert rc_missing == 0
+    missing_lines = [ln for ln in out_missing.splitlines() if ln.strip()]
+    assert 4 <= len(missing_lines) <= 6
+    assert "status=INCOMPLETE" in out_missing
+    assert "state=DISCOVERY_INCOMPLETE" in out_missing
+    assert (tmp_path / "CheckoutMissing-quick-audit.md").is_file()
+
+    # Direct run_audit() exposes report_path
+    auditor = FastTrackQAAuditor(workspace_root=tmp_path, module_name="CheckoutDirect")
+    direct_res = auditor.run_audit(target_path=str(target_file))
+    assert direct_res.get("report_path") == str(tmp_path / "CheckoutDirect-quick-audit.md")
+
+    # Write failure (OSError) sets report_path=None and warns cleanly in --compact
+    orig_write_text = Path.write_text
+
+    def failing_write_text(self, *args, **kwargs):
+        if self.name.endswith("-quick-audit.md"):
+            raise OSError("Simulated read-only disk")
+        return orig_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", failing_write_text)
+    rc_fail = cli_main([
+        "quick-audit",
+        "--module",
+        "CheckoutReadOnly",
+        "--target",
+        str(target_file),
+        "--workspace",
+        str(tmp_path),
+        "--compact",
+    ])
+    out_fail = capsys.readouterr().out
+    assert rc_fail == 0
+    assert "Report: [WARN] not written to disk" in out_fail
+    assert "Markdown report was not saved" in out_fail
+    assert not (tmp_path / "CheckoutReadOnly-quick-audit.md").exists()
+    monkeypatch.undo()
+
+    rc_full = cli_main([
+        "quick-audit",
+        "--module",
+        "CheckoutFull",
+        "--target",
+        str(target_file),
+        "--workspace",
+        str(tmp_path),
+    ])
+    out_full = capsys.readouterr().out
+    assert rc_full == 0
+    assert len(out_full.splitlines()) > 10
+    assert "# " in out_full
+
+
+def test_quick_audit_strict_cp1252_non_ascii_module(tmp_path, monkeypatch):
+    """T7: Verify quick-audit never raises UnicodeEncodeError on strict non-reconfigurable cp1252 streams."""
+    from scripts.quick_audit import run_quick_audit_cli
+
+    class NonReconfigurableTextIOWrapper(io.TextIOWrapper):
+        def reconfigure(self, *args, **kwargs):
+            raise io.UnsupportedOperation("reconfigure disabled")
+
+    target_file = tmp_path / "login.ts"
+    target_file.write_text("export function loginUser(name: string) { return Boolean(name); }\n", encoding="utf-8")
+
+    # 1. Direct run_quick_audit_cli() with strict cp1252 stream (--compact)
+    buf_compact = io.BytesIO()
+    cp1252_compact = NonReconfigurableTextIOWrapper(buf_compact, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", cp1252_compact)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "quick_audit.py",
+            "--module",
+            "Đăng nhập",
+            "--target",
+            str(target_file),
+            "--workspace",
+            str(tmp_path),
+            "--compact",
+        ],
+    )
+    run_quick_audit_cli()
+    cp1252_compact.flush()
+    out_cp1252 = buf_compact.getvalue().decode("cp1252")
+    assert "[QA QUICK AUDIT]" in out_cp1252
+    assert "state=COMPLETED" in out_cp1252
+    assert "-quick-audit.md" in out_cp1252
+
+    report_path = tmp_path / "Đăng nhập-quick-audit.md"
+    assert report_path.is_file()
+    report_text = report_path.read_text(encoding="utf-8")
+    assert "Đăng nhập" in report_text
+
+    # 2. cli_main() with strict non-reconfigurable cp1252 stream in default (full report) mode
+    buf_default = io.BytesIO()
+    cp1252_default = NonReconfigurableTextIOWrapper(buf_default, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", cp1252_default)
+    rc_default = cli_main([
+        "quick-audit",
+        "--module",
+        "Đăng nhập",
+        "--target",
+        str(target_file),
+        "--workspace",
+        str(tmp_path),
+    ])
+    cp1252_default.flush()
+    assert rc_default == 0
+    assert "FAST-TRACK QA AUDIT V2" in buf_default.getvalue().decode("cp1252")
+
+    # 3. Normal UTF-8 stream preserves exact non-ASCII path and module name
+    buf_utf8 = io.BytesIO()
+    utf8_stream = io.TextIOWrapper(buf_utf8, encoding="utf-8", errors="strict")
+    monkeypatch.setattr(sys, "stdout", utf8_stream)
+    rc_utf8 = cli_main([
+        "quick-audit",
+        "--module",
+        "Đăng nhập",
+        "--target",
+        str(target_file),
+        "--workspace",
+        str(tmp_path),
+        "--compact",
+    ])
+    utf8_stream.flush()
+    out_utf8 = buf_utf8.getvalue().decode("utf-8")
+    assert rc_utf8 == 0
+    assert "module=Đăng nhập" in out_utf8
+    assert "Đăng nhập-quick-audit.md" in out_utf8
+
+
+def test_quick_audit_compact_confirmed_bug_count(tmp_path, monkeypatch, capsys):
+    """T7: Verify --compact mode formats CONFIRMED_BUG > 0 and Repro scripts count accurately."""
+    target_file = tmp_path / "payment.ts"
+    target_file.write_text(
+        "export function processPayment(amount: number) {\n"
+        "  if (amount <= 0) {\n"
+        "    return { status: 200, ok: true };\n"
+        "  }\n"
+        "  return { status: 201, ok: true };\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    repro_dir = tmp_path / "tests" / "repro"
+    repro_dir.mkdir(parents=True, exist_ok=True)
+    repro_spec = repro_dir / "payment-api-repro.spec.ts"
+    repro_spec.write_text("// repro spec fixture\n", encoding="utf-8")
+
+    monkeypatch.setattr(shutil, "which", lambda cmd: "npx" if cmd == "npx" else None)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args=args[0] if args else [], returncode=0, stdout="", stderr=""),
+    )
+
+    rc = cli_main([
+        "quick-audit",
+        "--module",
+        "Payment",
+        "--target",
+        str(target_file),
+        "--workspace",
+        str(tmp_path),
+        "--compact",
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "CONFIRMED_BUG=1" in out
+    assert "Repro scripts: 1" in out
+    report_text = (tmp_path / "Payment-quick-audit.md").read_text(encoding="utf-8")
+    assert "CONFIRMED_BUG" in report_text
