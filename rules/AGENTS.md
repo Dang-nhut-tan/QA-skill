@@ -9,7 +9,7 @@ Activate ONLY for QA testing, auditing, test design, Playwright/API specs, or `.
 3. **Zero-Bypass Step 3:** Verify `standard`/`critical` gaps live; embed 2–3 red-annotated `evidence/` screenshots + runtime proof in `<module>-gaps.md` (no `tests/repro/`, `--headed`/`--debug`, or `bug-report.md`).
 4. **Production Safety:** Mutate only `local`/`test`/`staging`; confirm Production; concurrency ≤ 5.
 5. **Quality Gate:** Pass `qa-agent quality-gate <files>` (`0 BLOCK`: no `waitForTimeout`, `networkidle`, `test.only`, secrets); load `SKILL.md` on demand.
-6. **Team-Neutral:** Chat in user language; code/schemas/IDs in English.
+6. **Language:** Chat & Excel content in Vietnamese; code/headers/IDs in English.
 
 ## CLI (`qa-agent`)
 | Subcommand | Purpose |

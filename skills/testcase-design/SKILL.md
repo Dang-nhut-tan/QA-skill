@@ -1,6 +1,6 @@
 ---
 name: testcase-design
-description: Designs coverage-first ISTQB test cases (EP, BVA, State, Decision Table) in business English with 100% traceability; use at Step 4.
+description: Designs coverage-first ISTQB test cases (EP, BVA, State, Decision Table) in business Vietnamese with 100% traceability; use at Step 4.
 ---
 
 # Skill: Coverage-First & Risk-Tiered Test Case Design (Step 4)
@@ -48,38 +48,38 @@ description: Designs coverage-first ISTQB test cases (EP, BVA, State, Decision T
   * **P1 (High):** Major BVA/EP conditions, Decision Table branches, complex validation rules, state transitions.
   * **P2 (Normal / Low):** Minor cosmetic edge cases, rare alternate paths.
 
-### 4.2. Business-Friendly Phrasing Standard (MANDATORY)
+### 4.2. Business-Friendly Vietnamese Phrasing Standard (MANDATORY)
 > [!IMPORTANT]
 > **COMPLIANCE REQUIRED: `references/business-terminology-guide.md`**  
-> Test cases must be drafted in clear, professional **English** so that non-IT stakeholders (Manual Testers, BAs, Product Owners, Business Users) immediately understand the purpose and can follow each step on screen without technical friction.
-* **Strict Prohibition of Raw Developer Jargon:**
-  * Prohibit: *"flood brake"*, *"silent drop"*, *"web_anon"*, *"RPC"*, *"UI returns"*, *"DB row not inserted"*, *"insufficient_privilege"*, *"shoot payload"*.
-  * Standard business replacements:
-    - *"Rate limiting"* $\rightarrow$ *"Request limit exceeded / Prevent rapid continuous submissions"*
-    - *"Silent drop"* $\rightarrow$ *"Display generic confirmation for security without creating duplicate records"*
-    - *"UI returns error"* $\rightarrow$ *"Screen displays message: ..."*
-    - *"DB row not inserted"* $\rightarrow$ *"System does not create a new persistence record"*
-    - *"web_anon RPC call"* $\rightarrow$ *"Unauthenticated user performs action"*
-    - *"insufficient_privilege"* $\rightarrow$ *"System denies access and displays authorization required notice"*
-* **Actionable On-Screen Test Steps (Numbered):**
-  * Write user-centric sequential steps: `1. Open screen...`, `2. Enter into [Field Name] value...`, `3. Click [Button Name]...`, `4. Observe...`.
-* **Two-Tier Expected Results:**
-  * *Tier 1 (UI Presentation):* What the user sees on screen (messages, button disabled state, modal).
-  * *Tier 2 (Underlying Data State - if applicable):* Record status in management system.
+> All human-readable Excel test case content (`Module`, `Test Case Name`, `Preconditions`, `Test Data`, `Test Steps`, `Expected Result`, `Automation Blocker`, `Notes`, plus Sheet 2 `Requirement Gaps` and Sheet 3 `Coverage Summary` text) MUST be drafted in clear, natural **business Vietnamese (tiếng Việt nghiệp vụ dễ hiểu)** so that Manual Testers, BAs, Product Owners, and business stakeholders immediately understand the purpose and can follow every step on screen without technical friction. Keep only Excel column headers, `Test Case ID`, `Requirement Reference` symbols, and standard dropdown enums (`Critical`/`Major`/`Minor` or `Chặn`/`Sai`/`Nhỏ`, `Yes`/`No`, `Pass`/`Fail`/`Pending`/`Skip`) in schema format for `qa-agent read-approved` compatibility.
+* **Strict Prohibition of Raw Developer Jargon (and Untranslated English Paragraphs):**
+  * Prohibit raw internal jargon: *"flood brake"*, *"silent drop"*, *"web_anon"*, *"RPC"*, *"UI returns"*, *"DB row not inserted"*, *"insufficient_privilege"*, *"shoot payload"*.
+  * Standard Vietnamese business replacements:
+    - *"Rate limiting"* $\rightarrow$ *"Giới hạn tần suất gửi / Chặn gửi lặp quá nhiều lần trong thời gian ngắn"*
+    - *"Silent drop"* $\rightarrow$ *"Hiển thị thông báo chung để bảo mật nhưng không tạo bản ghi trùng lặp"*
+    - *"UI returns error"* $\rightarrow$ *"Màn hình hiển thị thông báo: ..."*
+    - *"DB row not inserted"* $\rightarrow$ *"Hệ thống không lưu thêm bản ghi mới vào danh sách"*
+    - *"web_anon RPC call"* $\rightarrow$ *"Người dùng chưa đăng nhập thực hiện thao tác"*
+    - *"insufficient_privilege"* $\rightarrow$ *"Hệ thống từ chối truy cập và báo không có quyền thực hiện"*
+* **Actionable On-Screen Test Steps (Numbered in Vietnamese):**
+  * Write user-centric sequential steps in Vietnamese: `1. Mở màn hình...`, `2. Nhập vào ô [Tên ô] giá trị...`, `3. Bấm nút [Tên nút]...`, `4. Quan sát...`.
+* **Two-Tier Expected Results (in Vietnamese):**
+  * *Tầng 1 (Hiển thị trên màn hình):* Người dùng nhìn thấy gì (thông báo, nút bị khóa, popup, chuyển trang).
+  * *Tầng 2 (Trạng thái dữ liệu hệ thống — nếu có):* Bản ghi có được lưu / cập nhật / chặn tạo mới hay không.
 
 ### 4.3. Populate Required 13 Columns for Each Test Case:
 * **Test Case ID:** Unique key (`TC-<MODULE>-001`).
-* **Module:** Target module name (e.g., `Authentication`, `Shift Management`, `Orders`).
-* **Test Case Name:** Clear, actionable description in business English.
-* **Preconditions:** Explicit starting state, auth status, test account.
-* **Test Data:** Exact inputs or boundary values.
-* **Test Steps:** Numbered reproduction steps (`1. ...\n2. ...`).
-* **Expected Result:** Clear, verifiable outcome in business English.
-* **Severity:** Standardized label: `Critical` (or `Blocker`), `Major`, or `Minor`.
+* **Module:** Tên phân hệ bằng tiếng Việt dễ hiểu (ví dụ: `Tạo tài khoản`, `Quản lý Đơn hàng`, `Đăng nhập`).
+* **Test Case Name:** Mô tả ngắn gọn, rõ mục đích kiểm thử bằng **tiếng Việt nghiệp vụ** (không viết tiếng Anh).
+* **Preconditions:** Điều kiện tiên quyết rõ ràng bằng **tiếng Việt** (tài khoản, vai trò, trạng thái dữ liệu ban đầu).
+* **Test Data:** Dữ liệu đầu vào hoặc giá trị biên cụ thể bằng **tiếng Việt** (giữ nguyên tên field/email/URL thực tế).
+* **Test Steps:** Các bước thao tác đánh số bằng **tiếng Việt** (`1. Mở màn hình...\n2. Nhập...\n3. Bấm...`).
+* **Expected Result:** Kết quả mong đợi rõ ràng, kiểm chứng được bằng **tiếng Việt nghiệp vụ**.
+* **Severity:** Standardized label: `Critical` (`Chặn`), `Major` (`Sai`), or `Minor` (`Nhỏ`).
 * **Automation Ready:** `Yes` or `No` (Mark `Yes` only if repeatable and objectively assertable).
-* **Automation Blocker:** Reason if `Automation Ready = No`.
-* **Requirement Reference:** Code symbol or spec ID (e.g., `SPEC-AU-01`, `useSubmitOnce`).
-* **Notes:** Context notes or device assumptions.
+* **Automation Blocker:** Lý do bằng **tiếng Việt** nếu `Automation Ready = No`.
+* **Requirement Reference:** Code symbol or spec ID (e.g., `SPEC-AU-01`, `PATH-01`, `useSubmitOnce`).
+* **Notes:** Ghi chú ngữ cảnh / thiết bị bằng **tiếng Việt**.
 * **Status:** Initial execution status (`Pass`, `Fail`, `Pending`, `Skip`). Default is always `Pending`.
 
 ### 4.4. Bidirectional Traceability & Grey-Box Independent Path Coverage Contract
@@ -107,5 +107,5 @@ description: Designs coverage-first ISTQB test cases (EP, BVA, State, Decision T
 * If test cases cannot be generated due to severe requirement uncertainty: return to Step 2 and formulate targeted gap questions.
 
 ## 7. Completion Criteria
-* Full test case suite designed adhering to the 13-column schema, Risk-Based Coverage, and clear English business terminology.
+* Full test case suite designed adhering to the 13-column schema, Risk-Based Coverage, and clear **Vietnamese** business terminology across all human-readable Excel cells.
 * State transitioned to `TESTCASE_REVIEW`.

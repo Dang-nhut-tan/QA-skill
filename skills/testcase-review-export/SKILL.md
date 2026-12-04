@@ -37,10 +37,11 @@ description: Audits traceability and path coverage, exports the 3-sheet Excel wo
      - When `module-context.md` contains a Mermaid flowchart, execute: `qa-agent path-coverage module-context.md <payload.json>`.
      - Enforces 100% feasible White-Box independent path coverage (`PATH-01..N`), **zero duplicates** across White-Box & Black-Box layers, **strict superset (`total_unique_testcases > white_box_baseline_count`)**, and explicit Black-Box ISTQB contribution.
    * **MANDATORY EXPORT BLOCKER:** If `traceability_validator` or `path_coverage_validator` reports any failure (`is_valid == False`), HALT execution immediately and BLOCK Excel export. Route discrepancies back to Step 4 (`testcase-design`) for correction.
-   * **Business-Friendly Accessibility Audit:**
+   * **Business-Friendly Vietnamese Accessibility Audit (MANDATORY):**
      - Audit against `references/business-terminology-guide.md`.
+     - **Mandatory Vietnamese Content Gate:** Verify 100% of human-readable cells across all 3 Excel sheets (`Module`, `Test Case Name`, `Preconditions`, `Test Data`, `Test Steps`, `Expected Result`, `Automation Blocker`, `Notes`, `Requirement Gaps` descriptions, and `Coverage Summary` narratives) are written in clear, natural **Vietnamese (tiếng Việt nghiệp vụ)** — zero untranslated English paragraphs. Keep only standard column headers, IDs (`TC-xxx`, `GAP-xxx`), code/spec refs, and dropdown enums (`Yes`/`No`, `Pass`/`Fail`/`Pending`/`Skip`) in schema format.
      - Eliminate raw developer/DB jargon in favor of natural user-observable terms.
-     - Verify 100% of Test Steps follow sequential user perspective (`1. Open screen... 2. Enter... 3. Click...`).
+     - Verify 100% of Test Steps follow sequential user perspective in Vietnamese (`1. Mở màn hình... 2. Nhập... 3. Bấm... 4. Quan sát...`).
    * Check quality criteria according to `references/testcase-quality-checklist.md`.
 2. **Export to Standardized Excel Workbook:**
    * **Token-Lean Schema Lookup:** Run `qa-agent export-testcases --schema` to inspect the exact JSON payload schema (`module`, `testcases`, `gaps`, `summary`) — do NOT read the full `export_testcases.py` source file.

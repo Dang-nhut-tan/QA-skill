@@ -481,3 +481,20 @@ def test_quick_audit_compact_confirmed_bug_count(tmp_path, monkeypatch, capsys):
     assert "Repro scripts: 1" in out
     report_text = (tmp_path / "Payment-quick-audit.md").read_text(encoding="utf-8")
     assert "CONFIRMED_BUG" in report_text
+
+
+def test_excel_testcase_skills_mandate_vietnamese_content():
+    """Verify Step 4/5 skills, rules, and terminology guide mandate Vietnamese Excel content."""
+    tc_design = (PROJECT_ROOT / "skills" / "testcase-design" / "SKILL.md").read_text(encoding="utf-8")
+    tc_review = (PROJECT_ROOT / "skills" / "testcase-review-export" / "SKILL.md").read_text(encoding="utf-8")
+    term_guide = (PROJECT_ROOT / "references" / "business-terminology-guide.md").read_text(encoding="utf-8")
+    rules_md = (PROJECT_ROOT / "rules" / "AGENTS.md").read_text(encoding="utf-8")
+
+    assert "business English" not in tc_design
+    assert "clear, professional **English**" not in tc_design
+    assert "Vietnamese" in tc_design
+    assert "tiếng Việt" in tc_design
+    assert "Mandatory Vietnamese Content Gate" in tc_review
+    assert "Vietnamese" in term_guide
+    assert "tiếng Việt" in term_guide
+    assert "Excel content in Vietnamese" in rules_md
