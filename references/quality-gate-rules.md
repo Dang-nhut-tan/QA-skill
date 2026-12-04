@@ -151,7 +151,7 @@ Comprehensive specification of the 17 static and runtime quality rules enforced 
 
 ### QA-002: UNVERIFIED_BUG_VIOLATION (BLOCK)
 - **Scope:** Workflow state and gap catalogues (`<module>-gaps.md`).
-- **Violation Trigger:** Suspected gaps marked `CONFIRMED` without an executable reproduction spec in `tests/repro/` and CLI test execution proof.
+- **Violation Trigger:** Suspected gaps marked `CONFIRMED` without verified annotated `evidence/` screenshots or documented live runtime/API execution proof in `<module>-gaps.md`.
 - **Rationale:** Speculative bug claims waste developer effort. Every defect must be grounded in empirical evidence.
 
 ### QA-003: UNVERIFIED_GUARD_VIOLATION (BLOCK)

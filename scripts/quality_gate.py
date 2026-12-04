@@ -119,10 +119,10 @@ def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
                 violations.append(LintViolation(
                     1,
                     "UNVERIFIED_BUG_VIOLATION",
-                    f"Gap '{gap.get('id', 'unknown')}' marked CONFIRMED without reproduction script or execution proof.",
+                    f"Gap '{gap.get('id', 'unknown')}' marked CONFIRMED without annotated visual evidence or runtime proof.",
                     severity="BLOCK",
                     rule_id="QA-002",
-                    remediation="Add verified repro_script in tests/repro/ or documented execution proof."
+                    remediation="Add verified annotated evidence/ screenshots or documented runtime/API execution proof."
                 ))
 
     # Rule QA-003: GUARD Verification

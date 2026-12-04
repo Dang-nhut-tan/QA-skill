@@ -1,12 +1,12 @@
 ---
 name: gap-reproduction
-description: Verifies Step 2 gaps live via Playwright Hybrid, captures annotated evidence/ screenshots, and authors --headed repro specs at Step 3.
+description: Verifies Step 2 gaps live via Playwright Hybrid and embeds 2-3 annotated evidence/ screenshots directly in <module>-gaps.md at Step 3.
 ---
 
 # Skill: Gap Reproduction Engineering Standards (Step 3 Shared Capability)
 
 ## 1. Description & Trigger Conditions
-* **Purpose:** Serves as the dedicated runtime engineering bridge between **Step 2 (Requirement Gap Analysis)** and **Step 4 (Test Case Design)**. Takes suspected discrepancy items (`GAP-xxx`), physically tests them on live web UI and API endpoints using the **Hybrid Architecture** (Playwright CLI primary for white-box/codebase, Playwright MCP fallback for black-box/exploration), eliminates false alarms (Anti-False-Alarm Protocol), captures **annotated step-by-step screenshots** into `evidence/` for `<module>-bug-report.md`, authors clean standalone Playwright bug reproduction specs (`tests/repro/<module>-gap-<id>.spec.ts`) without hardcoded sleeps, executes a headless/headed pre-delivery verification run (strictly NO `--debug` inspector pause mode), and embeds dedicated 1-click `--headed` terminal commands and `BUG-xx` cross-links under each numbered gap item in `<module>-gaps.md`.
+* **Purpose:** Serves as the dedicated runtime verification bridge between **Step 2 (Requirement Gap Analysis)** and **Step 4 (Test Case Design)**. Takes suspected discrepancy items (`GAP-xxx`), physically tests them on live web UI and API endpoints using the **Hybrid Architecture** (Playwright CLI primary for white-box/codebase, Playwright MCP fallback for black-box/exploration), eliminates false alarms (Anti-False-Alarm Protocol), captures **2–3 step-by-step annotated screenshots** (red frame + concise callout text) into `evidence/`, and embeds the screenshots plus DevTools/API runtime proof **directly under each numbered `GAP-xxx` item in `<module>-gaps.md`**. **Do NOT author standalone Step 3 repro `.spec.ts` files, do NOT output `--headed` or `--debug` commands, and do NOT create a separate bug report file.** Official Playwright automation code is authored only at Step 6 (`automation-implementation`) after Human Gate 2 approval.
 * **Triggers:**
   * Completed Step 2 (`requirement-gap-analysis`) with identified gaps.
   * Workflow state is `RUNTIME_INVESTIGATION` or `API_INVESTIGATION`.
@@ -22,19 +22,16 @@ description: Verifies Step 2 gaps live via Playwright Hybrid, captures annotated
 
 ### Phase 1: Live Verification via Hybrid Engine (Empirical Verification)
 1. **Engine Selection:**
-   - **Primary Live Verification & Code Authoring (`npx playwright cli`):** Use `npx playwright cli` (`open`, `snapshot`, `click`, `fill`, `recording-start` / `recording-stop`) to inspect DOM elements live and generate exact TypeScript code without guessing locators.
-   - **Pre-Delivery Verification Run (`npx playwright test`):** Run the authored reproduction spec via Playwright Test Runner (`npx playwright test tests/repro/...`). Fast (~1.5s), token-lean, validates that the reproduction script runs cleanly.
-   - **Fallback (Playwright MCP Interactive Tools):** Activate Playwright MCP interactive tools (`browser_navigate`, `browser_snapshot`, `browser_click`) if running in environments without direct shell CLI access.
+   - **Primary Live Verification (`npx playwright cli` / ephemeral Node+Playwright runner):** Use Playwright CLI (`open`, `snapshot`, `click`, `fill`) or a temporary verification script (deleted immediately after capturing screenshots) to inspect live DOM elements, collect diagnostics, and capture annotated screenshots without leaving throwaway spec files behind.
+   - **Fallback (Playwright MCP Interactive Tools):** Activate Playwright MCP interactive tools (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_evaluate`, `browser_take_screenshot`, `browser_console_messages`, `browser_network_requests`) when direct shell CLI access is unavailable or DOM selectors are obfuscated.
 2. **Navigate & Await Settlement (`npx playwright cli open`):**
    - Open target page: `npx playwright cli open <url>`.
    - Await page ready state (`document.readyState === 'complete'`) and ensure loading spinners are settled.
 3. **Inspect Accessibility Snapshot & Deterministic Ref IDs (`npx playwright cli snapshot`):**
    - Capture live DOM tree: `npx playwright cli snapshot`.
    - Extract real button roles, inputs, placeholders, and container refs (`e1`, `e2`, `e3`...).
-4. **Execute Interaction & Auto-Capture TypeScript Code (`recording-start` / `recording-stop`):**
-   - Start recording user interactions: `npx playwright cli recording-start`.
-   - Faithfully execute suspected scenario: `npx playwright cli fill e1 "data"`, `npx playwright cli click e2`.
-   - Stop recording: `npx playwright cli recording-stop` $\rightarrow$ CLI automatically prints equivalent Playwright TypeScript statements to terminal.
+4. **Execute Interaction & Capture Step-by-Step Evidence:**
+   - Faithfully execute the suspected scenario (`npx playwright cli fill e1 "data"`, `npx playwright cli click e2`, or equivalent MCP / ephemeral Playwright calls) and pause only on settled states (never spinners) to capture 2–3 annotated screenshots.
 5. **Harvest Runtime Diagnostics & Clean Up Session:**
    - Extract console errors: `npx playwright cli console error`.
    - Extract failed network requests: `npx playwright cli requests`.
@@ -66,29 +63,29 @@ description: Verifies Step 2 gaps live via Playwright Hybrid, captures annotated
    - Redact sensitive query tokens and authorization headers.
    - Save full evidence to an artifact (`<module>-network-diagnostics.json`) via `scripts/playwright_diagnostics.py` (`filter_diagnostics`, `save_diagnostic_artifact`, `format_chat_diagnostics_summary`). Chat receives only top distinct errors and artifact path.
    - Retain tri-layer evidence: UI state, runtime diagnostic, and AST grounding.
-6. **Anti-False-Alarm & Valuable Guard Retention Protocol:**
+6. **Anti-False-Alarm & Security Guard Recording Protocol:**
    - If live interaction proves the app functions safely, displays a clear validation message, or does not crash:
      * **IMMEDIATELY ROLL BACK TO `<module>-gaps.md`:** Remove the suspected gap from the active defect list.
-     * Reclassify as `Verified Security Guards (GUARD-xxx, PASS)`.
-     * **Valuable Guard Migration:** If a reproduction spec proved the defensive validation holds, migrate it to `tests/guards/<module>-guard-<id>.spec.ts` with ID `GUARD-xxx` for permanent regression protection. If the script was defective or broken, delete it immediately.
-     * **STOP:** Do NOT author or retain reproduction scripts for non-existent bugs in the active gap defect list.
+     * Reclassify as `Verified Security Guards (GUARD-xxx, PASS)` inside `<module>-gaps.md` with the observed live evidence (and clean up any temporary verification script).
+     * **STOP:** Do NOT keep false-alarm gaps in the active defect list and do NOT author standalone Step 3 reproduction specs.
 
 ---
 
-### Phase 2: Annotated Visual Evidence (`evidence/` + `<module>-bug-report.md`) & Repro Spec
-For every confirmed genuine gap (`GAP-xxx` $\rightarrow$ `BUG-01`, `BUG-02`...):
-1. **Capture Annotated Step-by-Step Screenshots (`evidence/`):**
-   - While reproducing via **Playwright CLI** or **Playwright MCP**, capture settled UI states at each key reproduction step (e.g., `evidence/bug-01-step1-input.png`, `evidence/bug-01-step2-error.png`) — **never capture loading spinners**.
-   - **Mandatory Visual Annotation:** Before capturing each screenshot, use the reusable zero-dependency helper `templates/playwright-annotate-helper.js` (resolve from any repo via `qa-agent path templates/playwright-annotate-helper.js`; `captureAnnotatedScreenshot`, or `page.evaluate` / `browser_evaluate` fallback) to highlight the exact defective element with a high-contrast border (red `#dc2626` for primary defect / Step 1, amber-orange `#b45309` for follow-up state / Step 2) and a concise Vietnamese callout badge, then remove the overlay cleanly.
-   - **Compile `<module>-bug-report.md`:** Embed the annotated step-by-step screenshots with clear captions (see `references/bug-report-template.md`; resolve via `qa-agent path references/bug-report-template.md`), DevTools console/network logs, and AST root cause.
-   - **Verify Image Integrity:** Run `qa-agent verify-images <module>-bug-report.md` *(runs `verify_and_embed_images.py`)* to confirm 100% of referenced images exist on disk and render cleanly.
-2. **Create Isolated Spec File (`tests/repro/<module>-gap-<id>.spec.ts`):**
-   - Self-contained, zero-dependency on external fixtures.
-   - Explicit Setup, Reproduction Steps, and Assertion proving the bug.
+### Phase 2: Annotated Visual Evidence (2–3 Screenshots in `evidence/`) Embedded in `<module>-gaps.md`
+For every confirmed genuine gap (`GAP-xxx`):
+1. **Capture 2–3 Annotated Step-by-Step Screenshots (`evidence/`):**
+   - While reproducing via **Playwright CLI** or **Playwright MCP**, capture **2–3 settled UI states** showing the exact failure sequence (e.g., `evidence/gap-001-step1-input.png`, `evidence/gap-001-step2-action.png`, `evidence/gap-001-step3-error.png`) — **never capture loading spinners**.
+   - **Mandatory Visual Annotation (Red Frame + Callout Text):** Before capturing each screenshot, use the reusable zero-dependency helper `templates/playwright-annotate-helper.js` (resolve from any repo via `qa-agent path templates/playwright-annotate-helper.js`; `captureAnnotatedScreenshot`, or `page.evaluate` / `browser_evaluate` fallback) to highlight the exact defective control/state with a high-contrast border (red `#dc2626` for primary defect / Step 1 & final error state, amber-orange `#b45309` for intermediate state / Step 2) and a concise callout text badge in the user's language (e.g. Vietnamese), then remove the overlay cleanly.
+   - **Single-File Delivery (`<module>-gaps.md` ONLY):** Embed the 2–3 annotated screenshots with clear step captions, DevTools console/network logs, and AST root cause **directly under `### N. GAP-xxx` inside `<module>-gaps.md`**. Do **NOT** create a separate bug report file.
+   - **Verify Image Integrity:** Run `qa-agent verify-images <module>-gaps.md` *(runs `verify_and_embed_images.py`)* to confirm 100% of referenced images exist on disk and render cleanly.
+2. **Strict Prohibitions at Step 3:**
+   - **NO Step 3 Repro Specs:** Do **NOT** create standalone Step 3 `.spec.ts` reproduction files or register `package.json` shortcut commands; official Playwright automation specs are authored at Step 6 (`automation-implementation`) after Human Gate 2 approval.
+   - **NO `--headed` or `--debug` Commands:** Do NOT emit `--headed` playback commands or `--debug` Inspector pause commands in `<module>-gaps.md`.
+   - **Cleanup:** Delete any temporary probe/screenshot helper scripts immediately after images are verified on disk.
 3. **Strict Zero Hardcoded Timeout Standard (Zero Sleep Policy):**
    > [!WARNING]
    > **STRICT PROHIBITION: NEVER USE ARBITRARY SLEEPS OR `waitForTimeout()`.**
-   > Hardcoded sleeps cause test flakiness and artificial slowdowns. Use web-first asynchronous assertions:
+   > Hardcoded sleeps cause flaky verification and artificial slowdowns. Use web-first asynchronous waits:
    > - **Verify Zero Request Triggered (Safe Silent Drop / Form Validation Guard):**
    >   ```typescript
    >   const requestPromise = page.waitForRequest(
@@ -105,35 +102,13 @@ For every confirmed genuine gap (`GAP-xxx` $\rightarrow$ `BUG-01`, `BUG-02`...):
 
 ---
 
-### Phase 3: Registration & Pre-Delivery Verification Run Gate (Zero `--debug`)
-1. **Register Shortcut in `package.json` (under `scripts`):**
-   - **STRICT PROHIBITION:** Do NOT use Playwright Inspector pause mode (`--debug`). Always use `--headed` for visual playback or default headless for fast CI verification.
-   ```json
-   "<module>:gap:<id>": "playwright test tests/repro/<module>-gap-<id>.spec.ts --project=chromium-desktop --headed"
-   ```
-2. **Mandatory Pre-Delivery Execution Gate:**
-   - Execute test locally via CLI before handing over:
-     `npx playwright test tests/repro/<module>-gap-<id>.spec.ts --project=chromium-desktop`
-   - Auto-repair locator drift or syntax defects if any.
-   - Verify exit code is 0 and assertions cleanly reproduce target gap behavior.
-
----
-
-### Phase 4: Cross-Link Bugs & Embed Commands in `<module>-gaps.md`
+### Phase 3: Update `<module>-gaps.md` In-Place (Single Source of Truth)
 Under each numbered gap item in `<module>-gaps.md` (`### 1. GAP-001`, `### 2. GAP-002`...):
-- Cross-link the corresponding verified bug IDs (`BUG-01` → `BUG-xx`) in `<module>-bug-report.md` (where step-by-step annotated screenshots live).
-- Embed the clean 1-click reproduction command (NO `--debug`):
-```powershell
-# Headed browser execution (Recommended for QA/Devs):
-npx playwright test tests/repro/<module>-gap-<id>.spec.ts --project=chromium-desktop --headed
-
-# Or via registered npm shortcut:
-npm run <module>:gap:<id>
-```
+- Mark verification status (`CONFIRMED` with runtime proof, or rolled back to `## 2. Verified Security Guards (GUARD-xxx, PASS)`).
+- Embed **2–3 annotated step-by-step screenshots** (`![Bước 1: ...](evidence/gap-001-step1.png)` ...) plus concise reproduction steps, DevTools console/network diagnostics, and sanitized API evidence (when applicable).
+- Run `qa-agent verify-images <module>-gaps.md` *(runs `verify_and_embed_images.py`)* and confirm exit code `0`.
 
 ## 4. Expected Outputs
-* Annotated step-by-step screenshots in `evidence/` and compiled `<module>-bug-report.md` (verified via `qa-agent verify-images` / `verify_and_embed_images.py`).
-* Verified reproduction specs in `tests/repro/<module>-gap-<id>.spec.ts`.
-* Registered `--headed` shortcut commands in `package.json` (never `--debug`).
-* Pre-delivery execution logs proving clean reproduction.
-* Updated `<module>-gaps.md` with Verified Security Guards (`GUARD-xxx`), confirmed `GAP-xxx` cross-linked to `BUG-xx` and 1-click `--headed` commands, and non-blocking industry advisories (`ADV-xxx`).
+* 2–3 annotated step-by-step screenshots per confirmed UI gap in `evidence/` (red frame + callout text).
+* Updated `<module>-gaps.md` (single consolidated report containing Verified Security Guards `GUARD-xxx`, confirmed `GAP-xxx` with embedded annotated screenshots & runtime/API proof, and non-blocking advisories `ADV-xxx`), 100% verified via `qa-agent verify-images <module>-gaps.md` (`verify_and_embed_images.py`).
+* `<module>-network-diagnostics.json` (when console/network errors were captured); zero throwaway Step 3 `.spec.ts` files left behind.

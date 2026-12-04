@@ -993,17 +993,18 @@ class TestQASkillsRegression(unittest.TestCase):
         self.assertIn("browser_console_messages", pw_content)
         self.assertIn("browser_network_requests", pw_content)
         self.assertIn("Anti-Loading-Screen", pw_content)
-        self.assertIn("tests/repro/", pw_content)
-        self.assertIn("npm run", pw_content)
+        self.assertIn("evidence/", pw_content)
+        self.assertIn("<module-name>-gaps.md", pw_content)
+        self.assertNotIn("tests/repro/", pw_content)
 
         gaps_template = PROJECT_ROOT / "references" / "requirement-gaps-template.md"
         tpl_content = gaps_template.read_text(encoding="utf-8")
         self.assertIn("DevTools Diagnostics (Console & Network Logs)", tpl_content)
         self.assertIn("browser_console_messages", tpl_content)
         self.assertIn("browser_network_requests", tpl_content)
-        self.assertIn("Playwright Bug Reproduction Script & CLI Execution", tpl_content)
-        self.assertIn("npm run", tpl_content)
-        self.assertIn("tests/repro/", tpl_content)
+        self.assertIn("Annotated Visual Evidence & Runtime Proof", tpl_content)
+        self.assertIn("evidence/gap-001-step1-input.png", tpl_content)
+        self.assertNotIn("tests/repro/", tpl_content)
 
         codegraph_skill = PROJECT_ROOT / "skills" / "codegraph-context-discovery" / "SKILL.md"
         cg_content = codegraph_skill.read_text(encoding="utf-8")
@@ -1011,20 +1012,24 @@ class TestQASkillsRegression(unittest.TestCase):
         self.assertIn("flowchart TD", cg_content)
 
     def test_gap_reproduction_script_standard(self):
-        """Verify gap reproduction contracts across gap-reproduction and requirement-gap-analysis."""
+        """Verify Step 3 gap verification embeds 2-3 annotated screenshots in <module>-gaps.md without Step 3 repro specs."""
         # 1. Primary owner: skills/gap-reproduction/SKILL.md
         gap_repro_skill = PROJECT_ROOT / "skills" / "gap-reproduction" / "SKILL.md"
         self.assertTrue(gap_repro_skill.exists(), "skills/gap-reproduction/SKILL.md must exist")
         repro_content = gap_repro_skill.read_text(encoding="utf-8")
-        self.assertIn("tests/repro/", repro_content)
-        self.assertIn("npm run", repro_content)
-        self.assertIn("npx playwright test", repro_content)
+        self.assertIn("evidence/", repro_content)
+        self.assertIn("playwright-annotate-helper.js", repro_content)
+        self.assertIn("<module>-gaps.md", repro_content)
+        self.assertNotIn("tests/repro/", repro_content)
+        self.assertNotIn("npx playwright test tests/repro/", repro_content)
 
         # 2. Handover contract in requirement-gap-analysis
         req_gap_skill = PROJECT_ROOT / "skills" / "requirement-gap-analysis" / "SKILL.md"
         content = req_gap_skill.read_text(encoding="utf-8")
-        self.assertIn("tests/repro/", content)
+        self.assertIn("evidence/", content)
+        self.assertIn("<module>-gaps.md", content)
         self.assertIn("gap-reproduction", content)
+        self.assertNotIn("tests/repro/", content)
 
     def test_system_architecture_flows_protocol(self):
         """Verify Step 0 system-architecture-flows protocol and template."""
@@ -1176,7 +1181,9 @@ class TestQASkillsRegression(unittest.TestCase):
         self.assertIn("Branch A: Dedicated Subagent Delegation", api_text)
         self.assertIn("Branch B: Sequential Main Thread Execution", api_text)
         self.assertIn("Universal Evidence Guarantee", api_text)
-        self.assertIn("tests/repro/<module>-api-gap-<id>.spec.ts", api_text)
+        self.assertIn("scratch/api-response-<id>.json", api_text)
+        self.assertIn("<module>-gaps.md", api_text)
+        self.assertNotIn("tests/repro/", api_text)
 
         agent_file = PROJECT_ROOT / "agents" / "api-investigator.md"
         agent_text = agent_file.read_text(encoding="utf-8")
@@ -1341,7 +1348,7 @@ class TestQASkillsRegression(unittest.TestCase):
             self.assertFalse(res["allowlist_verified"], f"Failed fail-safe for {u}")
 
     def test_valuable_guard_retention_policy(self):
-        """Verify verified security guards are retained in tests/guards/ rather than being purged."""
+        """Verify guard registration in state and Step 3 rollback to Verified Security Guards in <module>-gaps.md."""
         with tempfile.TemporaryDirectory() as tmpdir:
             tmppath = Path(tmpdir)
             mgr = WorkflowStateManager(str(tmppath))
@@ -1353,23 +1360,24 @@ class TestQASkillsRegression(unittest.TestCase):
             self.assertEqual(state["guards"][0]["id"], "GUARD-API-001")
             self.assertEqual(state["guards"][0]["spec_path"], "tests/guards/auth-guard-001.spec.ts")
 
-        # Verify skill documentation mandates guard retention in tests/guards/
+        # Verify Step 3 skills roll back proven defenses into Verified Security Guards in <module>-gaps.md
         api_skill = PROJECT_ROOT / "skills" / "api-investigation" / "SKILL.md"
         api_text = api_skill.read_text(encoding="utf-8")
-        self.assertIn("tests/guards/", api_text)
         self.assertIn("GUARD-API-", api_text)
-        self.assertIn("Valuable Repro Guard Retention", api_text)
+        self.assertIn("Verified Security Guards", api_text)
+        self.assertIn("False Alarm Rollback", api_text)
 
         pw_skill = PROJECT_ROOT / "skills" / "playwright-investigation" / "SKILL.md"
         pw_text = pw_skill.read_text(encoding="utf-8")
-        self.assertIn("tests/guards/", pw_text)
-        self.assertIn("Valuable Repro Guard Retention", pw_text)
-        self.assertIn("Valuable Guard Migration", pw_text)
+        self.assertIn("GUARD-xxx", pw_text)
+        self.assertIn("Verified Security Guards", pw_text)
+        self.assertIn("Guard Rollback", pw_text)
 
         repro_skill = PROJECT_ROOT / "skills" / "gap-reproduction" / "SKILL.md"
         repro_text = repro_skill.read_text(encoding="utf-8")
-        self.assertIn("tests/guards/", repro_text)
-        self.assertIn("Valuable Guard Migration", repro_text)
+        self.assertIn("GUARD-xxx", repro_text)
+        self.assertIn("Verified Security Guards", repro_text)
+        self.assertIn("Anti-False-Alarm", repro_text)
 
     def test_benchmark_difference_requires_empirical_grounds_to_become_bug(self):
         """Verify benchmark discrepancies cannot automatically become bugs without empirical grounds."""
@@ -1858,7 +1866,7 @@ class TestMultidimensionalTelemetry(unittest.TestCase):
             self.assertEqual(s["current_state"], "TESTCASE_GENERATION")
 
     def test_no_debug_flag_and_annotated_visual_evidence_standard(self):
-        """Verify --debug Inspector commands are removed and annotated visual evidence protocol is codified."""
+        """Verify Step 3 embeds 2-3 annotated screenshots in <module>-gaps.md with no --debug, no --headed commands, and no separate bug-report.md."""
         gap_repro = (PROJECT_ROOT / "skills" / "gap-reproduction" / "SKILL.md").read_text(encoding="utf-8")
         pw_inv = (PROJECT_ROOT / "skills" / "playwright-investigation" / "SKILL.md").read_text(encoding="utf-8")
         gaps_tpl = (PROJECT_ROOT / "references" / "requirement-gaps-template.md").read_text(encoding="utf-8")
@@ -1867,7 +1875,7 @@ class TestMultidimensionalTelemetry(unittest.TestCase):
         self.assertTrue(bug_tpl_path.exists(), "references/bug-report-template.md must exist")
         bug_tpl = bug_tpl_path.read_text(encoding="utf-8")
 
-        # 1. Zero --debug execution commands in skills or templates
+        # 1. Zero --debug or --headed execution commands in skills or templates
         for label, content in [
             ("gap-reproduction", gap_repro),
             ("playwright-investigation", pw_inv),
@@ -1875,18 +1883,21 @@ class TestMultidimensionalTelemetry(unittest.TestCase):
             ("bug-report-template", bug_tpl),
         ]:
             self.assertNotIn("--project=chromium-desktop --debug", content, f"{label} must not recommend --debug")
+            self.assertNotIn("--project=chromium-desktop --headed", content, f"{label} must not recommend --headed")
             self.assertNotIn("interactive debug", content.lower(), f"{label} must not reference interactive debug")
 
-        # 2. Annotated visual evidence + --headed CLI commands codified
+        # 2. Annotated visual evidence embedded directly in <module>-gaps.md (no separate bug-report.md mandate)
         for content in (gap_repro, pw_inv):
             self.assertIn("evidence/", content)
-            self.assertIn("-bug-report.md", content)
             self.assertIn("verify_and_embed_images.py", content)
-            self.assertIn("--headed", content)
+            self.assertIn("qa-agent verify-images", content)
+            self.assertNotIn("-bug-report.md", content)
 
+        self.assertIn("evidence/", gaps_tpl)
+        self.assertIn("verify_and_embed_images.py", gaps_tpl)
+        self.assertNotIn("-bug-report.md", gaps_tpl)
         self.assertIn("evidence/", bug_tpl)
         self.assertIn("verify_and_embed_images.py", bug_tpl)
-        self.assertIn("--headed", bug_tpl)
 
     def test_option_c_coverage_first_istqb_techniques_no_fixed_quotas(self):
         """Verify testcase-design and risk matrix use Option C: Coverage-First + ISTQB techniques without fixed quotas."""

@@ -5,7 +5,7 @@
 > **Status:** `RUNTIME_INVESTIGATION` *(or `WAITING_FOR_REQUIREMENT_CLARIFICATION` only if blocking spec ambiguity requires BA/PO sign-off)*  
 > **Verification Tools:** CodeGraph AST (Source Code) & Playwright Hybrid (`npx playwright cli` Primary + Playwright MCP Fallback)  
 > **Specification Reference:** [Document Name or 'Direct AST Source Code Audit']  
-> **Visual Bug Report:** [`<module>-bug-report.md`](./<module>-bug-report.md) *(Annotated step-by-step screenshots in `evidence/`)*
+> **Visual Evidence Directory:** [`evidence/`](./evidence/) *(2–3 red-annotated step-by-step screenshots embedded directly below; verified via `qa-agent verify-images <module>-gaps.md`)*
 
 ---
 
@@ -13,8 +13,8 @@
 
 * **Total True Gaps Identified:** `[N]` discrepancy items (Subject to BA/PO clarification). If the system is fully compliant, state `0`.
 * **Total Verified Security Guards:** `[M]` security / RBAC permission constraints functioning correctly (PASS).
-* **Live UI Verification Status (Playwright MCP):**
-  - `[X]` scenarios physically verified with standalone Playwright reproduction scripts (`tests/repro/`).
+* **Live Verification Status (Step 3):**
+  - `[X]` scenarios physically verified live with **2–3 red-annotated screenshots** embedded directly below (`evidence/`) and/or sanitized HTTP API proof.
   - `[Y]` backend-only rules audited via source code AST.
 * **Risk Distribution:**
   - Only True GAPs contribute to risk assessment. Verified Security Guards are marked as **PASS** and must never be classified as defects or blockers.
@@ -83,38 +83,27 @@
 * **Cascading Downstream Failures:** [How will future reporting, billing, financial ledger, or third-party webhooks break due to dirty data?]
 * **Compliance & Security Liabilities:** [Risk of privilege escalation, unauthorized operations, or missing audit trails?]
 
-#### 4. Playwright Bug Reproduction Script & CLI Execution
-* **Visual Bug Proof:** Cross-linked to `BUG-xx` in [`<module>-bug-report.md`](./<module>-bug-report.md) *(with step-by-step annotated screenshots in `evidence/`)*
-* **Reproduction Script Path:** [`tests/repro/GAP-001.spec.ts`](file:///tests/repro/GAP-001.spec.ts)
-* **1-Click Terminal Reproduction Commands (Headed / Headless — NO `--debug`):**
-  ```powershell
-  # Execute directly via Playwright CLI (headed visual playback — Recommended):
-  npx playwright test tests/repro/GAP-001.spec.ts --project=chromium-desktop --headed
+#### 4. Annotated Visual Evidence & Runtime Proof (2–3 Screenshots in `evidence/`)
+*(Embed 2–3 settled step-by-step screenshots captured via `templates/playwright-annotate-helper.js` with red `#dc2626` / orange `#b45309` frames and clear callout text directly here — NO separate bug report file and NO Step 3 repro `.spec.ts` files. Verify all images with `qa-agent verify-images <module>-gaps.md` / `verify_and_embed_images.py`.)*
 
-  # Or execute via registered npm shortcut:
-  npm run module:gap:1
+1. **Bước 1 — Nhập liệu / Điều kiện kích hoạt lỗi:** [Mô tả ngắn gọn thao tác gây lỗi]  
+   *(Khung đỏ `#dc2626` khoanh đúng ô nhập liệu / nút bấm kèm nhãn mô tả lỗi)*  
+   ![Bước 1: Thao tác gây lỗi](evidence/gap-001-step1-input.png)
+
+2. **Bước 2 — Thực hiện thao tác gửi / chuyển trạng thái:** [Mô tả thao tác bấm nút hoặc phản hồi trung gian]  
+   *(Khung cam `#b45309` khoanh trạng thái phản hồi sau thao tác)*  
+   ![Bước 2: Trạng thái sau thao tác](evidence/gap-001-step2-action.png)
+
+3. **Bước 3 — Kết quả lỗi thực tế quan sát được (tùy chọn ảnh thứ 3 nếu luồng cần 3 bước):** [Mô tả lỗi xảy ra trên UI hoặc API]  
+   *(Khung đỏ `#dc2626` khoanh đúng vùng hiển thị sai / treo / thiếu thông báo lỗi)*  
+   ![Bước 3: Kết quả lỗi quan sát được](evidence/gap-001-step3-error.png)
+
+* **Direct API / Backend Proof *(if Step 3B applies)*:**
+  ```text
+  POST /api/v1/module/action -> 200 OK (Expected: 400/422) | Latency: 145ms
+  Payload: {"invalid_field": -999} | Response: {"status": "accepted"}
+  Full artifact: scratch/api-response-gap-001.json
   ```
-* **Executable Reproduction Code (`tests/repro/GAP-001.spec.ts`):**
-  ```typescript
-  import { test, expect } from '@playwright/test';
-
-  test('GAP-001: Reproduce [concise issue summary]', async ({ page }) => {
-    // 1. Navigate to target screen
-    await page.goto('/target-route');
-
-    // 2. Perform reproduction interactions
-    await page.fill('#field-id', 'test-input');
-    await page.click('button#action-id');
-
-    // 3. Assert expected state vs observed failure
-    // EXPECTED: Feedback message or state transition appears within timeout
-    // OBSERVED BUG: Action hangs silently or unhandled exception occurs
-    await expect(page.locator('.expected-feedback-selector')).toBeVisible({ timeout: 5000 });
-  });
-  ```
-* **Observed Execution Failure / Trace:**
-  - *Outcome:* `FAILED` — Timeout 5000ms exceeded waiting for locator `.expected-feedback-selector`.
-  - *Trace File:* `test-results/GAP-001/trace.zip` (Inspect with `npx playwright show-trace`).
 
 #### 5. DevTools Diagnostics (Console & Network Logs)
 * **Console Messages & Runtime Exceptions (`browser_console_messages`):**

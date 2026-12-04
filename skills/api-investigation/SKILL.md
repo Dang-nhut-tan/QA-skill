@@ -1,6 +1,6 @@
 ---
 name: api-investigation
-description: Verifies backend/API gaps via Playwright request calls, writes tests/repro/ specs, and migrates safe guards; use at Step 3B (API_INVESTIGATION).
+description: Verifies backend/API gaps via direct HTTP calls and records sanitized request/response proof directly in <module>-gaps.md at Step 3B.
 ---
 
 # Skill: Direct API & Backend Service Verification & Reproduction (Step 3B)
@@ -11,7 +11,7 @@ description: Verifies backend/API gaps via Playwright request calls, writes test
     1. **Bypass of UI Validation:** Frontend disables submit button or enforces regex validation, but calling the raw API endpoint allows invalid, out-of-range, or malicious payloads to persist.
     2. **Silent API Failures:** Backend endpoint returns `400 / 422 / 500` or crashes with an unhandled exception, but frontend UI swallows the failure without displaying user feedback.
     3. **Data Contract & Security Flaws:** Leakage of sensitive PII fields, absence of idempotency keys causing duplicate records, or broken Role-Based Access Control (RBAC).
-  * Authors standalone, deterministic, executable Playwright API reproduction specs (`tests/repro/<module>-api-gap-<id>.spec.ts`) without browser launch overhead (< 500ms execution).
+  * Executes deterministic, direct HTTP/API verification (< 500ms per call, zero browser overhead) and embeds sanitized request/response proof directly under each `GAP-xxx` in `<module>-gaps.md` (no standalone Step 3 repro `.spec.ts` files).
 * **Triggers:**
   * Identified API/Backend gap items from Step 2 (`requirement-gap-analysis`).
   * Gaps tagged with `[Category: Backend / Security / Data Integrity]`.
@@ -32,14 +32,14 @@ description: Verifies backend/API gaps via Playwright request calls, writes test
   - **Branch A: Dedicated Subagent Delegation (`api-investigator`):**
     When running in an environment supporting native subagent spawning (`invoke_subagent`):
     * Dispatch investigation task to subagent `api-investigator` (`agents/api-investigator.md`).
-    * Subagent operates strictly within HTTP network calls and `tests/repro/` spec authoring.
-    * Upon completion, parent collects verified reproduction specs and terminates subagent session via `manage_subagents(Action="kill")`.
+    * Subagent operates strictly within live HTTP network calls and writes sanitized proof artifacts (`scratch/api-response-<id>.json`).
+    * Upon completion, parent collects verified HTTP proof, embeds it into `<module>-gaps.md`, and terminates subagent session via `manage_subagents(Action="kill", ConversationIds=[subagent_id])`.
   - **Branch B: Sequential Main Thread Execution (Single-Agent Fallback):**
     When running in Single-thread fallback mode (without native subagent delegation):
-    * The primary agent executes the API dispatch sequentially using Playwright `request` fixture or Node.js `fetch`.
-    * Directly authors `tests/repro/<module>-api-gap-<id>.spec.ts` with explicit assertions replicating the bug.
+    * The primary agent executes the API dispatch sequentially using Node.js `fetch`, `curl`, or Playwright `request`.
+    * Directly records sanitized HTTP request/response proof under the corresponding `GAP-xxx` in `<module>-gaps.md`.
     * Strictly prohibited from claiming a subagent was spawned without tool-call evidence.
-* **Universal Evidence Guarantee:** Both branches produce the identical verified artifact `tests/repro/<module>-api-gap-<id>.spec.ts` and update `.qa-state.json`. Production Safety Gate, concurrency cap of 5, `[QA-TEST]` data prefix, mandatory teardown hooks, and pre-delivery CLI verification (`npx playwright test`) are strictly preserved.
+* **Universal Evidence Guarantee:** Both branches produce the identical verified HTTP evidence embedded in `<module>-gaps.md` (with full response payload saved to `scratch/api-response-<id>.json`) and update `.qa-state.json`. Production Safety Gate, concurrency cap of 5, `[QA-TEST]` data prefix, mandatory teardown cleanup, and credential redaction are strictly preserved.
 
 ---
 
@@ -83,92 +83,36 @@ Prior to dispatching any state-mutating HTTP requests (`POST`, `PUT`, `DELETE`, 
 5. **Concurrency Ceiling:**
    - Concurrency tests must be capped at a maximum of **5 concurrent requests** per batch to prevent system disruption.
 
-### 4.1. Author Standalone Playwright API Reproduction Script
-* Every identified API gap MUST have an isolated, standalone executable script under `tests/repro/`:
-  - Path format: `tests/repro/<module>-api-gap-<id>.spec.ts`
-  - Structure:
-    ```typescript
-    import { test, expect } from '@playwright/test';
+### 4.1. Execute Direct Live API Verification & Capture Sanitized Proof
+* For every identified API/backend gap (`GAP-xxx`), execute a direct live HTTP probe (Node.js `fetch`, `curl`, or an ephemeral Playwright `APIRequestContext` call deleted immediately afterward — **do NOT author standalone Step 3 repro `.spec.ts` files**):
+  - Save full sanitized response bodies to `scratch/api-response-<id>.json` (mask `Authorization`, cookies, API keys, and PII).
+  - Record exact method, redacted endpoint, request payload, HTTP status code, latency (ms), and key response snippet directly under `### N. GAP-xxx` in `<module>-gaps.md`.
+  - If the backend defect also manifests in the UI (e.g., `API-DEF-02` silent failure), coordinate with Step 3A to embed 2–3 red-annotated `evidence/` screenshots alongside the HTTP proof in `<module>-gaps.md`.
 
-    /**
-     * Bug Reproduction Script: GAP-API-<id>
-     * Title: <Short Title>
-     * Category: UI Bypass / Silent Failure / RBAC Flaw
-     *
-     * 1-Click Reproduction:
-     *   npx playwright test tests/repro/<module>-api-gap-<id>.spec.ts --project=chromium-desktop
-     */
-    test.describe('GAP-API-<id>: <Description>', () => {
-      test('reproduces backend vulnerability when calling endpoint directly with invalid payload', async ({ request }) => {
-        // 1. Prepare Target Endpoint & Headers
-        const endpoint = '/api/v1/target-endpoint';
-        const authHeaders = {
-          'Authorization': `Bearer ${process.env.TEST_TOKEN || ''}`,
-          'Content-Type': 'application/json',
-        };
-
-        // 2. Dispatch Direct API Call (Bypassing UI)
-        const response = await request.post(endpoint, {
-          headers: authHeaders,
-          data: {
-            // Fault payload or unauthorized parameters
-            invalid_field: -999,
-          },
-        });
-
-        // 3. Assert Bug Reproduction:
-        // A vulnerable backend accepts invalid payload (status 200/201),
-        // whereas a secure backend MUST reject with 400/422/403.
-        const status = response.status();
-        const body = await response.json().catch(() => ({}));
-        
-        console.log(`[API PROOF] Status: ${status}`, body);
-
-        // Expectation: If bug exists, server wrongly returns 200 OK
-        expect(status, 'GAP Confirmed: Backend accepted invalid payload without validation!').toBe(200);
-      });
-    });
-    ```
-
-### 4.2. Mandatory Pre-Delivery Execution Gate
+### 4.2. Cleanup & Verification Integrity
 > [!CRITICAL]
-> **STRICT ZERO-BROKEN-CODE POLICY:**
-> The AI agent MUST execute a live test run before presenting the script to the user:
-> ```bash
-> npx playwright test tests/repro/<module>-api-gap-<id>.spec.ts --project=chromium-desktop
-> ```
-> * Confirm: 0 syntax errors, 0 network host resolution crashes.
-> * If the test script crashes due to harness defects, fix immediately before embedding into `<module>-gaps.md`.
+> **STRICT CLEANUP & EVIDENCE POLICY:**
+> * Execute teardown cleanup for every `[QA-TEST]` record created during verification.
+> * Delete any temporary probe script after saving sanitized evidence to `<module>-gaps.md` and `scratch/api-response-<id>.json`.
+> * Never fabricate HTTP responses; every status code and body snippet must come from an observed live run.
 
 ---
 
-### 4.3. Valuable Repro Guard Retention & False Alarm Elimination Protocol
+### 4.3. Safe Backend Verification & False Alarm Rollback Protocol
 > [!NOTE]
-> **PROVEN BACKEND SAFETY -> RETAIN VALUABLE GUARD TEST IN `tests/guards/`:**
+> **PROVEN BACKEND SAFETY -> ROLL BACK TO VERIFIED SECURITY GUARD IN `<module>-gaps.md`:**
 > When calling the live API, if the backend operates securely (e.g. returns `400 Bad Request`, `403 Forbidden`, `422 Unprocessable Entity`, or strictly enforces business constraints):
-> 1. **Differentiate Script Quality:**
->    * **Defective / Broken Script:** If the script failed due to syntax errors, wrong endpoints, or broken mock setups $\rightarrow$ **DELETE immediately** to avoid test rot.
->    * **Valuable Security Guard Verification:** If the script accurately tested an attack or invalid payload and proved the backend successfully defended itself $\rightarrow$ **DO NOT DELETE!**
-> 2. **Migrate to Permanent Regression Guards (`tests/guards/`):**
->    * Move spec file to `tests/guards/<module>-guard-<id>.spec.ts`.
->    * Rebrand Issue ID from `GAP-API-<id>` to `GUARD-API-<id>`.
->    * Update test assertion to verify guard success (e.g. `expect(status).toBe(400)`).
->    * Register guard: `qa-agent state register-guard GUARD-API-<id> "<Title>" "tests/guards/<module>-guard-<id>.spec.ts"`.
-> 3. **Synchronize Gap Catalogue & State:**
->    * Remove suspected gap from `Identified Gaps (GAP-xxx)` in `<module>-gaps.md`.
->    * Document under `## 2. Verified Security Guards (GUARD-API-xxx, PASS)`.
->    * Synchronize `.qa-state.json`, ensuring zero false alarm defects pass to testcase design while retaining permanent automated regression protection.
+> 1. **Clean Up Temporary Probes:** Delete any temporary probe scripts after capturing the verified HTTP rejection proof.
+> 2. **Synchronize Gap Catalogue & State:**
+>    * Remove the suspected gap from active `GAP-xxx` items in `<module>-gaps.md`.
+>    * Document it under `## 2. Verified Security Guards (GUARD-API-xxx, PASS)` with exact HTTP status and sanitized response evidence.
+>    * Synchronize `.qa-state.json` so zero false-alarm defects enter testcase design.
 
 ---
 
 ## 5. Deliverables & State Transition
-1. **Report Update:** Embed 1-click execution commands and API status proof into `<module-name>-gaps.md`.
-2. **Terminal Reproduction Commands:**
+1. **Report Update:** Embed sanitized HTTP request/response proof (status, redacted endpoint, payload, latency, and observed defect behavior) directly under each `GAP-xxx` in `<module-name>-gaps.md`.
+2. **State Transition:**
    ```bash
-   # 1-Click Playwright API test execution:
-   npx playwright test tests/repro/<module>-api-gap-<id>.spec.ts --project=chromium-desktop
-   ```
-3. **State Transition:**
-   ```bash
-   qa-agent state transition TESTCASE_GENERATION "API gaps verified with standalone reproduction specs. Advancing to testcase design."
+   qa-agent state step-complete TESTCASE_GENERATION --artifact gap_analysis=<module-name>-gaps.md "API gaps verified with live HTTP proof embedded in gaps report. Advancing to testcase design."
    ```

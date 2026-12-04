@@ -28,7 +28,7 @@
 
 | Chế độ | Phạm vi & Thời gian | Đặc tính cốt lõi & Đầu ra |
 | :--- | :--- | :--- |
-| **⚡ `quick`** *(Fast-Track)* | Triage lỗi, hotfix, PR review<br>⏱️ **≤ 60s** (thực tế ~3.6s) | • Targeted AST Discovery (depth 1–3) & Audit 5 nhóm ức chế người dùng.<br>• Tái hiện 1–2 lỗi cao nhất qua Playwright CLI (`tests/repro/`).<br>• Báo cáo QA Flash trực tiếp trên chat (không xuất Excel). |
+| **⚡ `quick`** *(Fast-Track)* | Triage lỗi, hotfix, PR review<br>⏱️ **≤ 60s** (thực tế ~3.6s) | • Targeted AST Discovery (depth 1–3) & Audit 5 nhóm ức chế người dùng.<br>• Xác minh thực tế 1–2 lỗi cao nhất kèm 2–3 ảnh chú thích tô đỏ (`evidence/`).<br>• Báo cáo QA Flash trực tiếp trên chat (không xuất Excel). |
 | **📋 `standard`** *(Tiêu chuẩn)* | Kiểm thử phân hệ thông thường<br>⏱️ **5 – 15 phút** | • Khám phá CodeGraph toàn diện & đối chiếu chuẩn ngành (Industry Benchmark).<br>• **Hard Gate Zero-Bypass:** Bắt buộc kiểm chứng UI/API tại Step 3.<br>• Xuất file Excel 3-sheet 13 cột Pastel Badges; dừng xin duyệt tại Chốt Hài Lòng. |
 | **🛡️ `critical`** *(Trọng yếu)* | Thanh toán, tài chính, RBAC<br>⏱️ Toàn diện | • Toàn bộ tính năng Standard + Dual-Track song song (cả UI và API).<br>• **Production Safety Gate:** Chặn đứng thao tác sửa đổi trên Production.<br>• Concurrency Burst Cap ≤ 5 req/s (chống DoS); lưu trữ regression guards. |
 
@@ -93,7 +93,7 @@ flowchart TD
 | **0** | Đọc tài liệu yêu cầu (PDF/Word/Excel) và tham khảo cách các hệ thống lớn xử lý cùng tính năng. | Hồ sơ chuẩn ngành (`industry-benchmark-flows.md`) |
 | **1** | Quét mã nguồn thật để hiểu tính năng dùng làm gì, ai được dùng và luồng chạy đi qua đâu. | Bản đồ ngữ cảnh + sơ đồ luồng (`module-context.md`) |
 | **2** | Đối chiếu code với tài liệu & 5 bước trải nghiệm để tìm lỗ hổng, tách riêng tính năng bảo vệ đúng. | Danh sách lỗ hổng & rủi ro (`<module>-gaps.md`) |
-| **3** | **Bắt buộc chạy thử trực tiếp** trên trình duyệt và API để chứng minh lỗi có thật, chụp ảnh khoanh đỏ. | Báo cáo lỗi có ảnh chú thích (`<module>-bug-report.md`) & script tái hiện |
+| **3** | **Bắt buộc chạy thử trực tiếp** trên trình duyệt và API để chứng minh lỗi có thật, chụp 2–3 ảnh khoanh đỏ + chữ chú thích. | Cập nhật thẳng `<module>-gaps.md` kèm 2–3 ảnh `evidence/` & log DevTools/API (không tạo file bug report riêng hay code `--headed`) |
 | **4** | Thiết kế bộ kịch bản kiểm thử phủ đủ mọi nhánh luồng và giá trị biên bằng ngôn ngữ dễ hiểu. | Bộ testcase đầy đủ, không trùng lặp |
 | **5** | Tự kiểm tra độ phủ 100%, xuất file Excel 3 sheet đẹp mắt rồi **dừng lại chờ bạn duyệt**. | File `<module>-testcases.xlsx` (Khóa chữ ký SHA-256) |
 | **6** | Chỉ khi bạn đồng ý mới viết mã Playwright tự động chuẩn Senior và tự quét sạch lỗi code. | Bộ mã kiểm thử tự động `tests/specs/` sạch 0 lỗi |
@@ -101,14 +101,12 @@ flowchart TD
 
 ---
 
-## 🎭 3. Bằng Chứng Lỗi Kép (Dual Proof) & Kiến Trúc Lai Playwright
+## 🎭 3. Bằng Chứng Ảnh Chú Thích Trong `<module>-gaps.md` & Kiến Trúc Lai Playwright
 
-1. **Bằng chứng ảnh chú thích từng bước (`evidence/` + `<module>-bug-report.md`):**
-   * Khi xác minh bug sống qua **Playwright CLI** hoặc **Playwright MCP**, agent dùng helper chuẩn hóa [`templates/playwright-annotate-helper.js`](templates/playwright-annotate-helper.js) (`captureAnnotatedScreenshot`) để chụp ảnh đã tải xong với khung đỏ `#dc2626` + nhãn tiếng Việt ở Bước 1 và khung cam `#b45309` ở Bước 2, rồi kiểm chứng 100% ảnh tồn tại bằng `qa-agent verify-images <module>-bug-report.md`.
-2. **Playwright Test Runner (`npx playwright test`) — Tái hiện tự động (`--headed`, KHÔNG `--debug`):**
-   * Đóng gói kịch bản tái hiện độc lập trong `tests/repro/` (zero sleep) hoặc bảo vệ phòng vệ trong `tests/guards/`.
-   * Chạy lại 1-click bằng `--headed` (`npm run <module>:gap:<id>`) hoặc headless (~1.5s, 0 token ngữ cảnh) — bỏ hoàn toàn chế độ dừng từng bước `--debug`.
-3. **Playwright MCP (`browser_*`) — Dự phòng:**
+1. **2–3 ảnh chú thích từng bước nhúng thẳng vào `<module>-gaps.md` (`evidence/`):**
+   * Khi xác minh bug sống ở Step 3 qua **Playwright CLI** hoặc **Playwright MCP**, agent dùng helper chuẩn hóa [`templates/playwright-annotate-helper.js`](templates/playwright-annotate-helper.js) (`captureAnnotatedScreenshot`) để chụp **2–3 ảnh** đã tải xong với khung đỏ `#dc2626` + nhãn tiếng Việt ở bước gây lỗi và khung cam `#b45309` ở bước trung gian/kết quả, nhúng trực tiếp dưới từng `GAP-xxx` trong `<module>-gaps.md`, rồi kiểm chứng 100% ảnh tồn tại bằng `qa-agent verify-images <module>-gaps.md`.
+   * **Gọn file & không sinh code thừa ở Step 3:** Không đẻ thêm file `<module>-bug-report.md` và không viết code Playwright `--headed` (`tests/repro/`) ở Step 3 — bộ mã Playwright POM chính thức chỉ được viết ở **Step 6** sau khi bạn duyệt file Excel tại Gate 2.
+2. **Playwright MCP (`browser_*`) — Dự phòng:**
    * Kích hoạt khi kiểm thử hộp đen trên môi trường không có shell CLI hoặc DOM bị obfuscate.
 
 ---
@@ -120,9 +118,9 @@ flowchart TD
 | [`module-intake`](skills/module-intake/SKILL.md) | Khởi tạo workflow, nạp tài liệu, nghiên cứu đối chiếu chuẩn ngành. |
 | [`codegraph-context-discovery`](skills/codegraph-context-discovery/SKILL.md) | Quét cây gọi hàm BFS, trích xuất data model, sinh sơ đồ Mermaid luồng chuẩn. |
 | [`requirement-gap-analysis`](skills/requirement-gap-analysis/SKILL.md) | Đối chiếu spec vs code, lập danh mục kẽ hở đánh số kèm phân tích rủi ro UX & kỹ thuật. |
-| [`gap-reproduction`](skills/gap-reproduction/SKILL.md) | Chuẩn Dual Proof: ảnh chú thích `evidence/`, zero sleep, lệnh `--headed` (cấm `--debug`). |
-| [`playwright-investigation`](skills/playwright-investigation/SKILL.md) | Kiểm chứng UI sống (Step 3A), thu hoạch DevTools, xuất `<module>-bug-report.md` & `tests/repro/`. |
-| [`api-investigation`](skills/api-investigation/SKILL.md) | Kiểm chứng API/RPC trực tiếp (Step 3B), phát hiện bypass UI & race condition (≤ 5 req đồng thời). |
+| [`gap-reproduction`](skills/gap-reproduction/SKILL.md) | Chuẩn Step 3: chụp 2–3 ảnh chú thích tô đỏ (`evidence/`) nhúng thẳng vào `<module>-gaps.md` (không `--headed`/`--debug`, không `bug-report.md`). |
+| [`playwright-investigation`](skills/playwright-investigation/SKILL.md) | Kiểm chứng UI sống (Step 3A), thu hoạch DevTools, nhúng 2–3 ảnh chú thích trực tiếp vào `<module>-gaps.md`. |
+| [`api-investigation`](skills/api-investigation/SKILL.md) | Kiểm chứng API/RPC trực tiếp (Step 3B), phát hiện bypass UI & race condition (≤ 5 req đồng thời), nhúng bằng chứng HTTP vào `<module>-gaps.md`. |
 | [`testcase-design`](skills/testcase-design/SKILL.md) | Thiết kế testcase Coverage-First + ISTQB (EP, BVA, State Transition, Decision Table, không fix cứng số lượng) & đường dẫn độc lập Grey-Box. |
 | [`testcase-review-export`](skills/testcase-review-export/SKILL.md) | Kiểm toán RTM (`qa-agent traceability`) + Grey-Box Path (`qa-agent path-coverage`), xuất Excel 3-sheet $\rightarrow$ **Dừng tại Gate 2**. |
 | [`automation-readiness`](skills/automation-readiness/SKILL.md) | Đọc Excel đã duyệt, xác thực chữ ký SHA-256, lọc `Automation Ready = Yes`, chống sửa kỳ vọng. |
@@ -154,8 +152,7 @@ flowchart TD
 
 Xem trước bộ kết quả mẫu của một vòng kiểm thử hoàn chỉnh cho phân hệ Order Management:
 * [`examples/order-management/module-context.md`](examples/order-management/module-context.md) — Ngữ cảnh AST & sơ đồ luồng Mermaid ở Step 1.
-* [`examples/order-management/order-gaps.md`](examples/order-management/order-gaps.md) — Danh mục kẽ hở đánh số, guard bảo vệ & lệnh `--headed`.
-* [`examples/order-management/order-bug-report.md`](examples/order-management/order-bug-report.md) — Báo cáo lỗi kèm ảnh chụp chú thích thật từ Playwright DOM Overlay.
+* [`examples/order-management/order-gaps.md`](examples/order-management/order-gaps.md) — Danh mục kẽ hở đánh số kèm **2–3 ảnh chụp chú thích tô đỏ nhúng trực tiếp** (`evidence/`), log DevTools/API và guard bảo vệ.
 * [`examples/order-management/order.pom.spec.ts`](examples/order-management/order.pom.spec.ts) — Script Playwright POM chuẩn Senior (`test.extend()`, Component Object, `test.step()`).
 
 ---
@@ -220,7 +217,7 @@ qa-agent quick-audit --module Order --target src/order.ts --compact
 # Cập nhật plugin khi có bản mới trên GitHub (nhờ đã cài -e ở Bước 1)
 git -C ~/.gemini/config/plugins/qa-agent-system pull
 ```
-*(Lưu ý cho team: mọi file đầu ra như `.qa-state.json`, `*-testcases.xlsx`, `.qa-learnings.json`, `tests/repro/` đều nằm trong repo dự án sản phẩm, không sửa trực tiếp vào thư mục plugin.)*
+*(Lưu ý cho team: mọi file đầu ra như `.qa-state.json`, `*-gaps.md`, `evidence/`, `*-testcases.xlsx`, `.qa-learnings.json` đều nằm trong repo dự án sản phẩm, không sửa trực tiếp vào thư mục plugin.)*
 
 ---
 

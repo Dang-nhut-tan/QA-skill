@@ -71,7 +71,7 @@ Follow the 7-step lifecycle governed by `skills/workflow-orchestrator/`:
 | **Code Architecture & Graph** | CodeGraph JIT AST (`codegraph` CLI / MCP) | [`codegraph-context-discovery`](skills/codegraph-context-discovery/SKILL.md) |
 | **Gap & User Friction Audit** | Spec vs. Code vs. Benchmark cross-referencing | [`requirement-gap-analysis`](skills/requirement-gap-analysis/SKILL.md) |
 | **UI & API Investigation** | Playwright Hybrid (CLI Primary + MCP Fallback) | [`playwright-investigation`](skills/playwright-investigation/SKILL.md), [`api-investigation`](skills/api-investigation/SKILL.md) |
-| **Gap Verification & Reproduction** | Standalone Executable Reproduction Scripts (`tests/repro/`) | [`gap-reproduction`](skills/gap-reproduction/SKILL.md) |
+| **Gap Verification & Visual Proof** | Live Verification + 2–3 Annotated Screenshots in `<module>-gaps.md` | [`gap-reproduction`](skills/gap-reproduction/SKILL.md) |
 | **Test Case Design & Excel** | Risk-Based Coverage Matrix & openpyxl | [`testcase-design`](skills/testcase-design/SKILL.md), [`testcase-review-export`](skills/testcase-review-export/SKILL.md) |
 | **Automation Readiness Gate** | Excel Test Case Ingestion & Readiness Filter | [`automation-readiness`](skills/automation-readiness/SKILL.md) |
 | **Automation Implementation** | Playwright CLI POM + `qa-agent quality-gate` | [`automation-implementation`](skills/automation-implementation/SKILL.md) |

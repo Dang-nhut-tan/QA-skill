@@ -73,11 +73,11 @@ For every suspected gap (`GAP-xxx`), conduct a rigorous dual-dimension evaluatio
 ### 3.5. Seamless Handover to Step 3 (Step 3A UI & Step 3B API Verification)
 * Upon completing the numbered gap catalogue in `<module>-gaps.md`:
   - Update workflow state:
-    `qa-agent state transition RUNTIME_INVESTIGATION "Gap analysis completed. Handing over to Step 3 verification tracks for live verification and repro spec authoring."`
+    `qa-agent state transition RUNTIME_INVESTIGATION "Gap analysis completed. Handing over to Step 3 verification tracks for live verification and annotated visual proof."`
   - Hand over `<module>-gaps.md` to:
-    * **Step 3A (`playwright-investigation`):** For UI-observable gaps, conduct live browser verification and author standalone `tests/repro/<module>-gap-<id>.spec.ts` specs.
-    * **Step 3B (`api-investigation`):** For backend/RPC/data gaps, conduct direct endpoint verification and author standalone `tests/repro/<module>-api-gap-<id>.spec.ts` specs.
-    * Both tracks strictly adhere to **Step 3 Shared Gap Reproduction Engineering standards (`gap-reproduction`)**, ensuring zero hardcoded timeouts and embedding 1-click terminal commands (`npm run <module>:gap:<id>` and `npx playwright test ...`).
+    * **Step 3A (`playwright-investigation`):** For UI-observable gaps, conduct live browser verification, capture **2–3 red-annotated step-by-step screenshots** into `evidence/`, and embed them directly under each `GAP-xxx` inside `<module>-gaps.md` (no separate bug report file and no Step 3 repro `.spec.ts` files).
+    * **Step 3B (`api-investigation`):** For backend/RPC/data gaps, conduct direct endpoint verification and embed sanitized HTTP request/response proof directly under each `GAP-xxx` inside `<module>-gaps.md`.
+    * Both tracks strictly adhere to **Step 3 Shared Gap Verification standards (`gap-reproduction`)**, verifying embedded images via `qa-agent verify-images <module>-gaps.md` with zero hardcoded timeouts and zero `--headed`/`--debug` commands.
 
 ## 4. Expected Outputs
 * `<module>-gaps.md` containing Verified Security Guards (`GUARD-xxx`, PASS) and the numbered list of suspected gaps (`### 1. GAP-001`, `### 2. GAP-002`...).
