@@ -58,8 +58,9 @@ requirement-gaps.md
 screenshots/
 traces/
 
-# Project-specific dynamic learnings captured during execution
-references/project-learnings.json
+# Workspace-local dynamic learnings captured during execution
+# (Bundled global learnings in references/project-learnings.json are tracked in git)
+.qa-learnings.json
 
 # ------------------------------------------------------------------------------
 # 3. Test Automation & Runner Artifacts (Playwright CLI, Jest, Pytest)

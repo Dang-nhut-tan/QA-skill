@@ -214,19 +214,34 @@ def check_playwright_cli():
         except (OSError, subprocess.SubprocessError) as exc:
             logger.debug("npx Playwright invocation failed: %s", exc)
 
-    # 3. Fallback: local node_modules
-    for cur in [Path.cwd(), *Path.cwd().parents]:
-        for cand in [cur / "node_modules" / "@playwright" / "test" / "cli.js", cur / "04-src" / "node_modules" / "@playwright" / "test" / "cli.js"]:
+    # 3. Fallback: local workspace or plugin node_modules
+    plugin_root = Path(SYSTEM_ROOT).resolve()
+    search_roots = []
+    seen_roots = set()
+    for root in [Path.cwd(), *Path.cwd().parents, plugin_root]:
+        resolved = root.resolve()
+        if resolved not in seen_roots:
+            seen_roots.add(resolved)
+            search_roots.append(resolved)
+
+    for cur in search_roots:
+        source_label = "plugin node_modules" if cur == plugin_root else "local node_modules"
+        candidates = [
+            cur / "node_modules" / "@playwright" / "test" / "cli.js",
+            cur / "node_modules" / "playwright" / "cli.js",
+            cur / "04-src" / "node_modules" / "@playwright" / "test" / "cli.js",
+        ]
+        for cand in candidates:
             if cand.exists():
                 try:
                     res = subprocess.run(["node", str(cand), "--version"], capture_output=True, text=True, shell=False, timeout=8, stdin=subprocess.DEVNULL)
                     if res.returncode == 0 and res.stdout.strip():
-                        return ("WARN", f"No global CLI; operational via local node_modules: {res.stdout.strip()}")
+                        return ("WARN", f"No global CLI; operational via {source_label}: {res.stdout.strip()}")
                 except (OSError, subprocess.SubprocessError) as exc:
                     logger.debug("Local Playwright invocation failed: %s", exc)
 
     # 4. Blocked: No way to execute Playwright
-    return ("BLOCKED", "Playwright CLI cannot run: neither global CLI, npx, nor local node_modules found")
+    return ("BLOCKED", "Playwright CLI cannot run: neither global CLI, npx, nor local/plugin node_modules found")
 
 def check_markitdown_tool():
     executable = shutil.which("markitdown")

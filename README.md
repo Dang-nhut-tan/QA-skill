@@ -7,7 +7,7 @@
 ![Automation: Playwright](https://img.shields.io/badge/Execution-Playwright_CLI_&_MCP_Hybrid-2EAD33?style=for-the-badge&logo=playwright&logoColor=white)
 ![Skills: 13 Canonical Skills](https://img.shields.io/badge/Skills-13_Canonical_Skills-2563EB?style=for-the-badge)
 ![Security: Recursive Redaction](https://img.shields.io/badge/Security-Recursive_Redaction-EA580C?style=for-the-badge)
-![Test Suite: Automated Regression Suite](https://img.shields.io/badge/Test_Suite-236_PASSED-16A34A?style=for-the-badge)
+![Test Suite: Automated Regression Suite](https://img.shields.io/badge/Test_Suite-238_PASSED-16A34A?style=for-the-badge)
 ![Architecture: 9/9 Validated](https://img.shields.io/badge/Architecture-9%2F9_VALIDATED-0D9488?style=for-the-badge)
 
 **Hệ Thống Trợ Lý Kiểm Thử Phần Mềm Thông Minh Đẳng Cấp Doanh Nghiệp**  
@@ -160,30 +160,67 @@ Xem trước bộ kết quả mẫu của một vòng kiểm thử hoàn chỉnh
 
 ---
 
-## 🚀 7. Bắt Đầu Nhanh (3 Bước Cho Cả Team)
+## 🚀 7. Bắt Đầu Nhanh (Hướng Dẫn Cài Đặt & Chạy Cho Cả Team)
 
-### Bước 1: Cài đặt Plugin vào Google Antigravity (Chỉ chạy 1 lần)
+**Yêu cầu môi trường:** Python `>= 3.10`, Node.js (kèm `npm`), Git, và **Google Antigravity**.
+
+### Bước 1: Cài đặt Plugin vào Google Antigravity (Chỉ chạy 1 lần / máy)
 ```powershell
+# 1. Clone plugin vào thư mục plugins của Google Antigravity
 git clone https://github.com/Dang-nhut-tan/QA-skill.git ~/.gemini/config/plugins/qa-agent-system
+
+# 2. Cài CLI `qa-agent` & hook `qa-agent-hook` ở chế độ editable (-e) để dễ cập nhật
 pip install -e ~/.gemini/config/plugins/qa-agent-system
+
 # Tùy chọn: cài thêm MarkItDown để chuyển đổi tài liệu Word/PDF/Excel sang Markdown
 # pip install -e "~/.gemini/config/plugins/qa-agent-system[docs]"
-npm install -g @colbymchenry/codegraph playwright && npx playwright install chromium
+
+# 3. Cài CodeGraph & Playwright CLI
+npm install -g @colbymchenry/codegraph playwright
+npx playwright install chromium
 ```
 *(Plugin tự động kích hoạt `rules/AGENTS.md`, `hooks.json`, 13 skills và subagent `api-investigator` khi bạn thao tác QA; có thể bật/tắt 1 chạm trong trang **Customizations** của Google Antigravity.)*
 
-### Bước 2: Kiểm tra xác thực từ bất kỳ thư mục dự án nào
+### Bước 2: Kiểm tra xác thực từ bất kỳ thư mục nào
 ```powershell
 qa-agent validate --compact
 # Kết quả mong đợi: [SUCCESS] 9/9 PASS, 0 WARN (exit code 0)
 ```
 
-### Bước 3: Ra lệnh cho Google Antigravity Agent
-Mở **bất kỳ repo dự án nào** trong Google Antigravity, rồi gõ yêu cầu kiểm thử phân hệ mong muốn:
-```text
-Hãy thực hiện kiểm thử phân hệ "Quản lý Đơn hàng" (Order Management) theo chế độ standard.
+### Bước 3: Mở repo dự án của team trong Google Antigravity và ra lệnh
+Mở **bất kỳ repo dự án sản phẩm nào** trong Google Antigravity, rồi chat trực tiếp theo nhu cầu:
+
+* **Chế độ `quick` (Triage nhanh / review PR / soi lỗi gấp):**
+  ```text
+  Chạy Fast-Track QA Audit (quick mode) cho module đang mở.
+  ```
+* **Chế độ `standard` (Kiểm thử đầy đủ 8 bước + xuất Excel Gate 2 + Playwright POM):**
+  ```text
+  Hãy thực hiện kiểm thử phân hệ "Quản lý Đơn hàng" (Order Management) theo chế độ standard.
+  ```
+* **Chế độ `critical` (Thanh toán, tài chính, RBAC — chạy song song UI + API):**
+  ```text
+  Kiểm thử phân hệ Thanh toán theo chế độ critical trên môi trường staging.
+  ```
+* **Tiếp tục phiên bị ngắt giữa chừng:**
+  ```text
+  Kiểm tra trạng thái .qa-state.json và tiếp tục quy trình QA.
+  ```
+
+Agent sẽ tự động nạp quy tắc từ `rules/AGENTS.md`, gọi lệnh `qa-agent ...` xuyên dự án, tự gác cổng chất lượng test bằng `hooks.json`, dừng xin duyệt tại **Gate 2** (file Excel) và bàn giao bộ kiểm thử Playwright hoàn chỉnh.
+
+### Bước 4: Lệnh CLI hay dùng & Cập nhật bản mới cho cả team
+```powershell
+# Quét chất lượng code test thủ công trước khi merge PR
+qa-agent quality-gate tests/
+
+# Chạy quick-audit trực tiếp trên 1 module/file
+qa-agent quick-audit --module Order --target src/order.ts --compact
+
+# Cập nhật plugin khi có bản mới trên GitHub (nhờ đã cài -e ở Bước 1)
+git -C ~/.gemini/config/plugins/qa-agent-system pull
 ```
-Agent sẽ tự động nạp quy tắc từ `rules/AGENTS.md`, gọi lệnh `qa-agent ...` xuyên dự án, tự gác cổng chất lượng test bằng `hooks.json`, dừng xin duyệt tại Gate 2 và bàn giao file Excel cùng mã kiểm thử Playwright hoàn chỉnh.
+*(Lưu ý cho team: mọi file đầu ra như `.qa-state.json`, `*-testcases.xlsx`, `.qa-learnings.json`, `tests/repro/` đều nằm trong repo dự án sản phẩm, không sửa trực tiếp vào thư mục plugin.)*
 
 ---
 

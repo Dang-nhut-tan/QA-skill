@@ -177,6 +177,9 @@ def test_pyproject_and_requirements_packaging_hygiene():
     docs_deps = pyproject["project"]["optional-dependencies"]["docs"]
     assert "markitdown[all]>=0.1.2,<1" in docs_deps
 
+    dev_deps = pyproject["project"]["optional-dependencies"]["dev"]
+    assert any(d.lower().startswith("pyyaml") for d in dev_deps)
+
     scripts_ep = pyproject["project"]["scripts"]
     assert scripts_ep["qa-agent"] == "qa_agent_system.scripts.cli:main"
     assert scripts_ep["qa-agent-hook"] == "qa_agent_system.scripts.antigravity_hook:main"
@@ -192,3 +195,50 @@ def test_pyproject_and_requirements_packaging_hygiene():
         if line.strip() and not line.strip().startswith("#")
     ]
     assert req_lines == ["openpyxl>=3.1.2,<4"]
+
+    req_dev_lines = [
+        line.strip()
+        for line in (PROJECT_ROOT / "requirements-dev.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert any(line.lower().startswith("pyyaml") for line in req_dev_lines)
+
+
+def test_project_learnings_not_gitignored():
+    learnings_file = PROJECT_ROOT / "references" / "project-learnings.json"
+    assert learnings_file.is_file()
+    payload = json.loads(learnings_file.read_text(encoding="utf-8"))
+    assert isinstance(payload.get("applied"), list) and len(payload["applied"]) >= 1
+
+    res = subprocess.run(
+        ["git", "check-ignore", "references/project-learnings.json"],
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 1
+
+
+def test_validate_system_playwright_cli_falls_back_to_system_root(tmp_path, monkeypatch):
+    from scripts import validate_system
+
+    real_which = validate_system.shutil.which
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        validate_system.shutil,
+        "which",
+        lambda cmd: None if cmd in ("playwright", "npx") else real_which(cmd),
+    )
+
+    plugin_cli = Path(validate_system.SYSTEM_ROOT) / "node_modules" / "@playwright" / "test" / "cli.js"
+    if plugin_cli.is_file():
+        status, msg = validate_system.check_playwright_cli()
+        assert status == "WARN"
+        assert "plugin node_modules" in msg
+
+    empty_plugin = tmp_path / "empty_plugin"
+    empty_plugin.mkdir()
+    monkeypatch.setattr(validate_system, "SYSTEM_ROOT", empty_plugin)
+    status_blocked, msg_blocked = validate_system.check_playwright_cli()
+    assert status_blocked == "BLOCKED"
+    assert "local/plugin node_modules" in msg_blocked
