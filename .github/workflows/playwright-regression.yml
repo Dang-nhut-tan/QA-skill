@@ -68,6 +68,51 @@ jobs:
     - name: Validate System Architecture
       run: qa-agent validate --compact
 
+    - name: Verify Built Wheel in Isolated Venv
+      shell: python
+      run: |
+        import os, shutil, subprocess, sys, tempfile
+        from pathlib import Path
+
+        repo_root = Path.cwd()
+        tmp_dir = Path(tempfile.mkdtemp(prefix="qa_wheel_ci_"))
+        clean_env = {k: v for k, v in os.environ.items() if k.upper() != "PYTHONPATH"}
+        clean_env["PYTHONNOUSERSITE"] = "1"
+        try:
+            wheel_dir = tmp_dir / "wheels"
+            venv_dir = tmp_dir / "venv"
+            work_dir = tmp_dir / "work"
+            wheel_dir.mkdir()
+            work_dir.mkdir()
+
+            subprocess.run(
+                [sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(wheel_dir), str(repo_root)],
+                check=True,
+            )
+            wheels = list(wheel_dir.glob("qa_agent_system-*.whl"))
+            assert len(wheels) == 1, f"Expected 1 wheel, found {wheels}"
+
+            subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], check=True)
+            bin_dir = venv_dir / ("Scripts" if os.name == "nt" else "bin")
+            venv_python = bin_dir / ("python.exe" if os.name == "nt" else "python")
+            venv_qa_agent = bin_dir / ("qa-agent.exe" if os.name == "nt" else "qa-agent")
+
+            subprocess.run([str(venv_python), "-m", "pip", "install", str(wheels[0])], env=clean_env, check=True)
+
+            agent_path = subprocess.run(
+                [str(venv_qa_agent), "path", "agents/api-investigator.md"],
+                cwd=str(work_dir),
+                env=clean_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            assert Path(agent_path).is_file(), f"Missing packaged agent file: {agent_path}"
+
+            subprocess.run([str(venv_qa_agent), "validate", "--compact"], cwd=str(work_dir), env=clean_env, check=True)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
   playwright-e2e:
     name: Headless Playwright Regression
     timeout-minutes: 60

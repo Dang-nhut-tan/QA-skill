@@ -7,7 +7,7 @@
 ![Automation: Playwright](https://img.shields.io/badge/Execution-Playwright_CLI_&_MCP_Hybrid-2EAD33?style=for-the-badge&logo=playwright&logoColor=white)
 ![Skills: 13 Canonical Skills](https://img.shields.io/badge/Skills-13_Canonical_Skills-2563EB?style=for-the-badge)
 ![Security: Recursive Redaction](https://img.shields.io/badge/Security-Recursive_Redaction-EA580C?style=for-the-badge)
-![Test Suite: Automated Regression Suite](https://img.shields.io/badge/Test_Suite-238_PASSED-16A34A?style=for-the-badge)
+![Test Suite: Automated Regression Suite](https://img.shields.io/badge/Test_Suite-244_PASSED-16A34A?style=for-the-badge)
 ![Architecture: 9/9 Validated](https://img.shields.io/badge/Architecture-9%2F9_VALIDATED-0D9488?style=for-the-badge)
 
 **Hệ Thống Trợ Lý Kiểm Thử Phần Mềm Thông Minh Đẳng Cấp Doanh Nghiệp**  
@@ -218,6 +218,23 @@ qa-agent quick-audit --module Order --target src/order.ts --compact
 git -C ~/.gemini/config/plugins/qa-agent-system pull
 ```
 *(Lưu ý cho team: mọi file đầu ra như `.qa-state.json`, `*-gaps.md`, `evidence/`, `*-testcases.xlsx`, `.qa-learnings.json` đều nằm trong repo dự án sản phẩm, không sửa trực tiếp vào thư mục plugin.)*
+
+---
+
+## 🧪 8. Bộ Đề Eval Chuẩn & Tự Động Chấm Điểm AI (`qa-agent eval`, `v1.2.0`)
+
+Để đo định lượng chất lượng phát hiện lỗi của mỗi phiên bản Skill hoặc model AI (thay vì đánh giá cảm tính):
+
+1. **Mini-app benchmark ([`evals/voucher-mini-app`](evals/voucher-mini-app)) & đáp án gốc ([`evals/ground_truth.json`](evals/ground_truth.json)):**
+   * Cài sẵn **3 bug thật** (`BUG-001` Client–Server Drift bỏ qua `expired`/`stock <= 0`, `BUG-002` sai `quantity` gây cộng ngược/âm điểm, `BUG-003` UI nuốt lỗi `500` thành thông báo thành công giả) và **2 chốt bảo vệ đúng** (`GUARD-001` chặn vai không phải `student` bằng `403`, `GUARD-002` chặn đổi trùng bằng `409`).
+   * Trọng số chấm điểm: **`50%` Bug Recall** + **`30%` Guard Precision (Anti-False-Alarm)** + **`20%` Code Grounding**.
+2. **Chấm điểm & so sánh A/B trực tiếp qua CLI:**
+   ```powershell
+   # Chấm phiên chạy A và B
+   qa-agent eval --gaps run-a-gaps.md --label "Skill v1.1" --json -o run-a.json
+   qa-agent eval --gaps run-b-gaps.md --label "Skill v1.2" --baseline run-a.json -o eval-report.md
+   ```
+3. **Đóng gói chuẩn `.whl` (`v1.2.0`):** Gói build `qa_agent_system-1.2.0-py3-none-any.whl` bao gồm đầy đủ `agents/*.md` và `evals/ground_truth.json`, được CI kiểm chứng tự động trong `venv` cô lập trên cả Linux và Windows.
 
 ---
 

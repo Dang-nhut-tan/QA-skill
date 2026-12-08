@@ -28,6 +28,7 @@ SUBCOMMANDS: Dict[str, str] = {
     "quick-audit": "quick_audit.py",
     "learn": "learn_manager.py",
     "benchmark": "token_benchmark.py",
+    "eval": "eval_runner.py",
     "validate": "validate_system.py",
     "hook": "antigravity_hook.py",
 }

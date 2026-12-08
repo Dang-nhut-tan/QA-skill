@@ -28,39 +28,41 @@
 * **Ràng buộc phân quyền (Access Control & Permissions):**
   * Ma trận phân quyền RBAC/ABAC hoặc các middleware route guards (`@UseGuards()`, `@Roles()`).
 
-### 3. Luồng hoạt động ra sao? (Operational & Technical Flowchart)
-Sơ đồ trực quan hóa toàn bộ hành trình người dùng và xử lý kỹ thuật, sử dụng chuẩn hình học:
-* Hình chữ nhật `[...]`: Bước thao tác người dùng, gọi API, ghi DB.
-* Hình thoi `{...}`: Điểm kiểm tra điều kiện, rẽ nhánh logic, xác thực dữ liệu.
-* Hình elip/stadium `([...])`: Điểm bắt đầu và kết thúc luồng.
+### 3. Luồng hoạt động ra sao? (Sơ đồ nghiệp vụ cho người không chuyên IT)
+Sơ đồ trình bày hành trình sử dụng và các điều kiện rẽ nhánh bằng **ngôn ngữ nghiệp vụ thuần Việt** (không chứa tên hàm code, tên biến/flag, URL API, mã HTTP hay tên bảng CSDL — toàn bộ chi tiết kỹ thuật nằm ở Phần 2):
+* Hình chữ nhật `[...]`: Thao tác của người dùng hoặc việc hệ thống xử lý.
+* Hình thoi `{...}`: Câu hỏi kiểm tra điều kiện / quy tắc nghiệp vụ.
+* Hình elip/stadium `([...])`: Điểm bắt đầu và kết quả cuối cùng.
 
 ```mermaid
 flowchart TD
-    Start(["Bắt đầu: Người dùng truy cập chức năng"]) --> Step1["[UI] Người dùng nhập thông tin & bấm gửi"]
-    Step1 --> CheckClientValid{"Dữ liệu hợp lệ ở Client?"}
+    Start(["Bắt đầu: Người dùng mở chức năng"]) --> CheckFeature{"Tính năng này có đang được mở không?"}
 
-    CheckClientValid -->|Không / Lỗi| ShowClientErr["[UI] Hiển thị thông báo lỗi tại trường nhập liệu"]
-    ShowClientErr --> EndCancel(["Kết thúc: Chờ người dùng sửa"])
+    CheckFeature -->|Đang tắt / Bảo trì| ShowClosed["Hiển thị thông báo tính năng tạm đóng"]
+    ShowClosed --> EndClosed(["Kết thúc: Không thể thao tác"])
 
-    CheckClientValid -->|Hợp lệ| CallAPI["[API] Gửi yêu cầu HTTP POST /api/v1/..."]
-    CallAPI --> CheckAuth{"Kiểm tra phiên đăng nhập & Quyền hạn?"}
+    CheckFeature -->|Đang mở| Step1["Người dùng nhập hoặc chọn thông tin rồi bấm xác nhận"]
+    Step1 --> CheckInput{"Thông tin nhập có đầy đủ và đúng định dạng không?"}
 
-    CheckAuth -->|Hết hạn / Không có quyền| ShowAuthErr["[UI] Hiển thị cảnh báo 401/403"]
-    ShowAuthErr --> EndAuthErr(["Kết thúc: Điều hướng đăng nhập"])
+    CheckInput -->|Chưa đúng / Thiếu| ShowInputErr["Báo lỗi ngay tại ô nhập để người dùng sửa"]
+    ShowInputErr --> EndCancel(["Kết thúc: Chờ người dùng nhập lại"])
 
-    CheckAuth -->|Hợp lệ| CheckBusinessRule{"Quy tắc nghiệp vụ: Đủ điều kiện xử lý?"}
+    CheckInput -->|Hợp lệ| CheckAuth{"Người dùng đã đăng nhập và có quyền thao tác không?"}
 
-    CheckBusinessRule -->|Vi phạm| ShowBizErr["[UI] Báo lỗi nghiệp vụ cụ thể"]
-    ShowBizErr --> EndBizErr(["Kết thúc: Từ chối giao dịch"])
+    CheckAuth -->|Chưa đăng nhập / Không có quyền| ShowAuthErr["Thông báo không có quyền hoặc yêu cầu đăng nhập lại"]
+    ShowAuthErr --> EndAuthErr(["Kết thúc: Chuyển về trang đăng nhập"])
 
-    CheckBusinessRule -->|Thỏa mãn| MutateDB["[DB] Thực thi cập nhật cơ sở dữ liệu"]
-    MutateDB --> CheckCommit{"Giao dịch DB thành công?"}
+    CheckAuth -->|Có quyền| CheckBusinessRule{"Có đủ điều kiện nghiệp vụ để thực hiện không?"}
 
-    CheckCommit -->|Lỗi / Rollback| Show500["[UI] Thông báo lỗi hệ thống, đề xuất thử lại"]
-    CheckCommit -->|Thành công| ReturnSuccess["[API] Trả về phản hồi 200/201 Thành công"]
+    CheckBusinessRule -->|Không đủ điều kiện| ShowBizErr["Hiển thị lý do từ chối cụ thể"]
+    ShowBizErr --> EndBizErr(["Kết thúc: Yêu cầu bị từ chối"])
 
-    ReturnSuccess --> UpdateUI["[UI] Cập nhật giao diện & hiển thị thông báo thành công"]
-    UpdateUI --> EndSuccess(["Kết thúc: Luồng hoàn tất trọn vẹn"])
+    CheckBusinessRule -->|Đủ điều kiện| ProcessData["Hệ thống xử lý và lưu kết quả"]
+    ProcessData --> CheckCommit{"Xử lý thành công không?"}
+
+    CheckCommit -->|Gặp sự cố| ShowSysErr["Thông báo hệ thống đang bận, mời thử lại sau"]
+    CheckCommit -->|Thành công| UpdateUI["Cập nhật màn hình và báo thành công cho người dùng"]
+    UpdateUI --> EndSuccess(["Kết thúc: Hoàn tất thao tác"])
 ```
 
 ---

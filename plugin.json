@@ -1,7 +1,7 @@
 {
   "name": "qa-agent-system",
   "displayName": "QA Agent Testing System",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Evidence-based, CodeGraph-first, human-controlled QA testing plugin for Google Antigravity with Grey-Box path coverage, annotated visual evidence in gaps reports, and Quality Gate hooks.",
   "repository": "https://github.com/Dang-nhut-tan/QA-skill",
   "suggestedPrompts": [

@@ -110,21 +110,21 @@ description: Maps module entry points, cycle-safe AST call trees, and Mermaid fl
 ## 6. Expected Outputs
 
 ### 6.1. Mandatory Operational Business & Technical Flowchart Specification (Mermaid)
-Every `module-context.md` MUST include a prominent, verified Mermaid flowchart (`flowchart TD`) visualizing the operational architecture, user journey, and decision logic of the module:
+Every `module-context.md` MUST include a prominent, verified Mermaid flowchart (`flowchart TD`) in **Part 1 (Question 3)** written in **plain, non-IT Vietnamese business language** so any non-technical stakeholder (PM, BA, manual QA) can read and understand it immediately:
+* **Strict Non-IT Language Rule (Part 1 Flowchart):**
+  * **PROHIBITED inside Part 1 flowchart nodes/labels:** raw function/method names (`fetchVouchers()`, `get_my_voucher_codes()`), code constants/feature flags (`REWARDS_STORE`), HTTP methods/endpoints (`POST /api/v1/auth`), raw HTTP codes (`401`, `403`, `500`), or database table/column names (`last_login`, `auth.uid()`). Put those technical details in **Part 2 (Entry Points & Call Tree)** instead.
+  * **REQUIRED:** Translate every condition and step into plain Vietnamese user/business actions and outcomes (e.g., `Tính năng Cửa hàng đổi quà có đang bật không?` instead of `Feature flag REWARDS_STORE bật?`; `Tải danh sách quà tặng và số điểm hiện có` instead of `[API] fetchVouchers() & fetchTokenBalance(studentId)`).
 * **Standard Geometric Notation Requirements:**
-  1. **Rectangles `[Step / Operation / Action]`:** For all sequential actions, user gestures, API calls, and DB mutations.
-     * *Examples:* `[User inputs username & password]`, `[Client sends POST /api/v1/auth]`, `[Update last_login timestamp]`.
-  2. **Diamonds `{Decision / Condition / Branch}`:** For every conditional check, input validation, role-based authorization check, or error threshold.
-     * *Examples:* `{Is form input valid?}`, `{Failed attempts >= 5?}`, `{Password matches hash?}`, `{Token valid & not expired?}`.
-  3. **Stadiums / Rounded Boxes `([Start / End / Outcome])`:** For entry points and terminal completion states.
-     * *Examples:* `([Start: User opens /login])`, `([Redirect to Dashboard])`, `([Display Account Lockout Banner])`.
-  4. **Subgraphs (`subgraph ... end`):** Visually separate layers:
-     * `subgraph UI ["Frontend / Presentation Layer"]`
-     * `subgraph API ["Backend Domain Services & Middleware"]`
-     * `subgraph DB ["Database & External Identity Providers"]`
-  5. **Explicit Branch Labels on Connectors:** Every arrow departing from a decision diamond MUST be explicitly labeled (e.g., `-->|Valid / Yes|`, `-->|Invalid / No|`, `-->|Timeout / Error|`).
+  1. **Rectangles `[Bước thao tác / Xử lý nghiệp vụ]`:** For sequential user actions and system business responses.
+     * *Examples:* `[Học sinh mở trang Đổi quà]`, `[Hệ thống tải danh sách quà và số điểm hiện có]`, `[Cập nhật số điểm còn lại và cấp mã quà tặng]`.
+  2. **Diamonds `{Điều kiện / Câu hỏi rẽ nhánh}`:** For every business rule, input check, permission check, or feature availability check.
+     * *Examples:* `{Cửa hàng đổi quà có đang mở không?}`, `{Thông tin nhập có hợp lệ không?}`, `{Học sinh có đủ điểm đổi quà không?}`, `{Tài khoản có quyền thực hiện không?}`.
+  3. **Stadiums / Rounded Boxes `([Bắt đầu / Kết thúc])`:** For entry points and final business outcomes.
+     * *Examples:* `([Bắt đầu: Học sinh vào mục Đổi quà])`, `([Hiển thị mã quà tặng vừa đổi])`, `([Thông báo không đủ điểm])`.
+  4. **Subgraphs (`subgraph ... end`, optional):** Only use plain business swimlanes if needed (e.g., `Người dùng` vs `Hệ thống`); avoid technical layer labels like `API`, `DB`, `Middleware` in Part 1.
+  5. **Explicit Branch Labels on Connectors:** Every arrow departing from a decision diamond MUST be explicitly labeled in Vietnamese (e.g., `-->|Có / Hợp lệ|`, `-->|Không / Thiếu|`, `-->|Lỗi hệ thống|`).
 
-* **Reference Mermaid Template & Canonical Paths:** See `references/module-context-template.md` (resolve from any workspace via `qa-agent path references/module-context-template.md`) for the complete canonical `flowchart TD` diagram covering Entry (`Start`), Decision / Auth Guard (`{...}`), Error / Rejection (`401`/`403`/`500`), and Success (`200`/`201`) paths.
+* **Reference Mermaid Template & Canonical Paths:** See `references/module-context-template.md` (resolve from any workspace via `qa-agent path references/module-context-template.md`) for the complete canonical non-IT `flowchart TD` diagram covering Entry (`Bắt đầu`), Business/Permission checks (`{...}`), Rejection/Error outcomes, and Success (`Hoàn tất`) paths.
 
 ### 6.2. Document Structure (`module-context.md`)
 Every `module-context.md` MUST adhere to `references/module-context-template.md` (`qa-agent path references/module-context-template.md`) and prominently answer the **Three Golden Questions** upfront:

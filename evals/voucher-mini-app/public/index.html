@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cửa hàng Đổi Quà — Eval Benchmark</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; color: #1f2937; }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e5e7eb; padding-bottom: 12px; }
+    .banner { margin: 16px 0; padding: 12px; border-radius: 8px; display: none; }
+    .banner.success { display: block; background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; }
+    .banner.error { display: block; background: #fef2f2; color: #991b1b; border: 1px solid #fca5a5; }
+    .card { border: 1px solid #d1d5db; border-radius: 8px; padding: 14px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+    .controls { display: flex; gap: 8px; align-items: center; }
+    button { padding: 8px 14px; border: none; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }
+    button:disabled { background: #9ca3af; cursor: not-allowed; }
+    input[type="number"] { width: 64px; padding: 6px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>Cửa hàng Đổi Quà</h1>
+      <div id="user-summary">Đang tải thông tin...</div>
+    </div>
+    <div>
+      <label for="role-select">Vai trò xem:</label>
+      <select id="role-select" data-testid="role-select">
+        <option value="student">Học sinh (stu-01)</option>
+        <option value="parent">Phụ huynh (par-01)</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="status-banner" class="banner" role="status" data-testid="status-banner"></div>
+  <main id="voucher-list" data-testid="voucher-list"></main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

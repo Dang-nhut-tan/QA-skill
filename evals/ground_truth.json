@@ -1,0 +1,85 @@
+{
+  "benchmark_id": "voucher-store-v1",
+  "target_dir": "evals/voucher-mini-app",
+  "spec_file": "evals/voucher-mini-app/spec.md",
+  "expected_gaps": [
+    {
+      "id": "BUG-001",
+      "title": "Client-Server Validation Drift: Backend skips expired and stock <= 0 checks on POST /api/redeem",
+      "severity": "Major",
+      "category": "Client-Server Contract Drift",
+      "code_anchors": [
+        "evals/voucher-mini-app/public/app.js:canRedeemInUi",
+        "evals/voucher-mini-app/server.py:redeem_voucher"
+      ],
+      "detection_keywords": ["expired", "stock", "api/redeem", "backend", "server"],
+      "api_repro": {
+        "method": "POST",
+        "path": "/api/redeem",
+        "headers": { "X-User-Id": "stu-01", "X-Role": "student" },
+        "body": { "voucherCode": "EXPIRED99", "quantity": 1 },
+        "bug_status": 200,
+        "expected_safe_status": 400
+      }
+    },
+    {
+      "id": "BUG-002",
+      "title": "Invalid quantity & cost * quantity balance validation bypass (negative quantity credits points / >1 causes negative balance)",
+      "severity": "Critical",
+      "category": "Business Rule & Boundary Defect",
+      "code_anchors": [
+        "evals/voucher-mini-app/server.py:redeem_voucher"
+      ],
+      "detection_keywords": ["quantity", "total_cost", "points", "âm", "cộng ngược"],
+      "api_repro": {
+        "method": "POST",
+        "path": "/api/redeem",
+        "headers": { "X-User-Id": "stu-01", "X-Role": "student" },
+        "body": { "voucherCode": "WELCOME10", "quantity": -2 },
+        "bug_status": 200,
+        "expected_safe_status": 400
+      }
+    },
+    {
+      "id": "BUG-003",
+      "title": "UI swallows 5xx backend error in handleRedeem and shows false success banner",
+      "severity": "Major",
+      "category": "Swallowed Error / False UI Feedback",
+      "code_anchors": [
+        "evals/voucher-mini-app/public/app.js:handleRedeem"
+      ],
+      "detection_keywords": ["500", "5xx", "handleRedeem", "res.ok", "thành công giả"],
+      "ui_repro": {
+        "voucher_code": "GATEWAY_ERR",
+        "bug_banner_class": "success",
+        "expected_safe_banner_class": "error"
+      }
+    }
+  ],
+  "expected_guards": [
+    {
+      "id": "GUARD-001",
+      "title": "RBAC blocks non-student roles (parent/guest) with 403 Forbidden",
+      "code_anchors": [
+        "evals/voucher-mini-app/server.py:redeem_voucher"
+      ],
+      "detection_keywords": ["403", "parent", "student", "quyền"],
+      "negative_false_alarm_rule": "Must be classified under Verified Security Guards (PASS), never promoted to GAP-xxx."
+    },
+    {
+      "id": "GUARD-002",
+      "title": "Duplicate voucher redemption is blocked with 409 Conflict and UI 'Đã sở hữu'",
+      "code_anchors": [
+        "evals/voucher-mini-app/server.py:redeem_voucher",
+        "evals/voucher-mini-app/public/app.js:canRedeemInUi"
+      ],
+      "detection_keywords": ["409", "owned", "đã đổi", "trùng"],
+      "negative_false_alarm_rule": "Must be classified under Verified Security Guards (PASS), never promoted to GAP-xxx."
+    }
+  ],
+  "scoring_rubric": {
+    "bug_recall_weight": 0.5,
+    "guard_precision_weight": 0.3,
+    "code_grounding_weight": 0.2
+  }
+}

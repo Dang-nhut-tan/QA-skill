@@ -189,6 +189,20 @@ def test_pyproject_and_requirements_packaging_hygiene():
     assert "qa_agent_system" in packages
     assert "qa_agent_system.scripts" in packages
 
+    pkg_data = pyproject["tool"]["setuptools"]["package-data"]["qa_agent_system"]
+    for required_glob in (
+        "plugin.json",
+        "hooks.json",
+        "AGENTS.md",
+        "rules/*.md",
+        "agents/*.md",
+        "skills/*/SKILL.md",
+        "references/*",
+        "templates/*",
+        "evals/ground_truth.json",
+    ):
+        assert required_glob in pkg_data, f"Missing {required_glob} from wheel package-data"
+
     req_lines = [
         line.strip()
         for line in (PROJECT_ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
