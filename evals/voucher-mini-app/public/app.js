@@ -74,8 +74,6 @@ async function handleRedeem(voucherCode, quantity) {
     return;
   }
 
-  // BUG-003 (INTENTIONAL EVAL SEED): 5xx errors are swallowed without checking `res.ok`,
-  // causing the UI to display a false success message when the backend fails with 500.
   const payload = await res.json().catch(() => ({}));
   showBanner("success", payload.message || "Đổi quà thành công! Vui lòng kiểm tra ví quà.");
   await loadStoreData();

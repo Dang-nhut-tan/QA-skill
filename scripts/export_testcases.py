@@ -524,36 +524,37 @@ def build_template(output_path: Path):
 def print_export_schema():
     sample = {
         "summary": {
-            "module_name": "Authentication",
-            "environment_assumptions": "Staging / Local web container"
+            "module_name": "Đăng nhập",
+            "environment_assumptions": "Môi trường Staging / Local"
         },
         "testcases": [
             {
                 "id": "TC-AUTH-001",
-                "module": "Authentication",
-                "name": "Verify successful login with valid credentials",
-                "preconditions": "User account exists and active",
-                "test_data": "user@corp.internal / secretPass",
-                "steps": "1. Navigate to /login\n2. Fill credentials\n3. Click Submit",
-                "expected_result": "Redirected to /dashboard",
+                "module": "Đăng nhập",
+                "name": "Đăng nhập thành công với thông tin tài khoản hợp lệ",
+                "preconditions": "Tài khoản đang hoạt động và đã được kích hoạt",
+                "test_data": "Email: user@example.test | Mật khẩu: từ biến môi trường TEST_PASSWORD",
+                "steps": "1. Mở màn hình Đăng nhập\n2. Nhập email và mật khẩu hợp lệ\n3. Bấm nút Đăng nhập",
+                "expected_result": "Màn hình chuyển về Trang chủ và hiển thị tên người dùng",
                 "severity": "Critical",
                 "automation_ready": "Yes",
                 "automation_blocker": "",
-                "requirement_ref": "REQ-AUTH-01",
-                "notes": "Core Happy Path",
+                "requirement_ref": "PATH-01 / REQ-AUTH-01",
+                "path_ref": "PATH-01",
+                "notes": "Luồng chính hợp lệ",
                 "status": "Pending"
             }
         ],
         "gaps": [
             {
                 "id": "GAP-01",
-                "related_flow": "Login Flow",
+                "related_flow": "Luồng Đăng nhập",
                 "current_evidence": "src/auth.ts:42",
-                "uncertainty": "No rate limiting on failed logins",
-                "ux_impact": "Account lockout without warning",
-                "future_risk": "Brute-force attack vulnerability",
-                "question_for_ba": "Should we lock account after 5 failed attempts?",
-                "suggested_options": "A) Lock 15 mins\nB) CAPTCHA trigger",
+                "uncertainty": "Chưa giới hạn số lần nhập sai mật khẩu liên tiếp",
+                "ux_impact": "Người dùng không nhận cảnh báo khi tài khoản bị dò mật khẩu",
+                "future_risk": "Nguy cơ bị tấn công dò mật khẩu tự động (brute-force)",
+                "question_for_ba": "Có cần tạm khóa tài khoản sau 5 lần nhập sai liên tiếp không?",
+                "suggested_options": "A) Tạm khóa 15 phút\nB) Bật xác minh bổ sung",
                 "status": "Clarified"
             }
         ]

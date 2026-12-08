@@ -26,6 +26,10 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from scripts.state_manager import WorkflowStateManager
 from scripts.codegraph_discovery import MethodDiscoveryEngine
+try:
+    from scripts.workspace_config import resolve_source_root
+except ImportError:
+    from workspace_config import resolve_source_root
 
 logger = logging.getLogger(__name__)
 
@@ -493,11 +497,13 @@ class FastTrackQAAuditor:
                     logger.warning("Failed to read target file %s: %s", full_p, ex)
 
         # CodeGraph / AST scanner integration
-        engine_root = (
-            self.workspace_root
-            if ((self.workspace_root / ".codegraph").exists() or (self.workspace_root / "src").exists())
-            else PROJECT_ROOT
-        )
+        src_root = resolve_source_root(None, self.workspace_root)
+        if src_root != self.workspace_root and src_root.is_dir():
+            engine_root = src_root
+        elif (self.workspace_root / ".codegraph").exists() or (self.workspace_root / "src").exists():
+            engine_root = self.workspace_root
+        else:
+            engine_root = PROJECT_ROOT
         engine = MethodDiscoveryEngine(engine_root)
         try:
             if target_symbol:
@@ -1260,13 +1266,20 @@ def run_quick_audit_cli() -> None:
     )
     args = parser.parse_args()
 
+    ws_root = Path(args.workspace).resolve()
+    effective_target = args.target
+    if not Path(args.target).is_absolute() and not (ws_root / args.target).exists():
+        src_root = resolve_source_root(None, ws_root)
+        if (src_root / args.target).exists():
+            effective_target = str((src_root / args.target).resolve())
+
     auditor = FastTrackQAAuditor(
-        workspace_root=Path(args.workspace).resolve(),
+        workspace_root=ws_root,
         module_name=args.module,
         base_url=args.base_url,
     )
     result = auditor.run_audit(
-        target_path=args.target,
+        target_path=effective_target,
         target_symbol=args.symbol,
         spec_path=args.spec,
     )

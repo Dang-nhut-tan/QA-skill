@@ -237,13 +237,34 @@ def extract_code_signatures(code: str, suffix: str) -> str:
     return "\n".join(extracted_lines)
 
 
-def audit_plugin_tokens() -> Dict[str, Dict[str, int]]:
+def audit_plugin_tokens(plugins_dir: Optional[Path] = None) -> Dict[str, Dict[str, int]]:
     """
     Computes exact tokens for each installed plugin by reading their tool schemas and skills.
     """
-    plugins_dir = Path.home() / ".gemini" / "config" / "plugins"
+    if plugins_dir is None:
+        plugins_dir = Path.home() / ".gemini" / "config" / "plugins"
+    else:
+        plugins_dir = Path(plugins_dir)
     if not plugins_dir.exists():
         return {}
+
+    ignored_dirs = {
+        "build",
+        "dist",
+        "node_modules",
+        "telemetry",
+        "test-results",
+        "playwright-report",
+        ".git",
+        ".codegraph",
+        ".pytest_cache",
+        "__pycache__",
+        ".venv",
+    }
+
+    def _is_ignored(file_path: Path, root: Path) -> bool:
+        rel_parts = file_path.relative_to(root).parts
+        return any(part in ignored_dirs or part.endswith(".egg-info") for part in rel_parts)
 
     plugin_metrics = {}
     for p_dir in plugins_dir.iterdir():
@@ -253,8 +274,10 @@ def audit_plugin_tokens() -> Dict[str, Dict[str, int]]:
         total_tokens = 0
         file_count = 0
 
-        # Scan SKILL.md files
+        # Scan SKILL.md files (excluding build/vendor artifacts)
         for f in p_dir.glob("**/SKILL.md"):
+            if _is_ignored(f, p_dir):
+                continue
             try:
                 cnt = count_tokens(f.read_text(encoding="utf-8", errors="ignore"))
                 total_tokens += cnt
@@ -262,9 +285,9 @@ def audit_plugin_tokens() -> Dict[str, Dict[str, int]]:
             except (OSError, UnicodeError) as exc:
                 logger.warning("Unable to read benchmark source %s: %s", f, exc)
 
-        # Scan MCP or tool schemas (*.json)
+        # Scan MCP or tool schemas (*.json, excluding build/vendor/telemetry artifacts)
         for f in p_dir.glob("**/*.json"):
-            if "package" in f.name or "tsconfig" in f.name:
+            if _is_ignored(f, p_dir) or "package" in f.name or "tsconfig" in f.name:
                 continue
             try:
                 cnt = count_tokens(f.read_text(encoding="utf-8", errors="ignore"))

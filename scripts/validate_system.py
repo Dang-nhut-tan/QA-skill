@@ -32,6 +32,7 @@ REQUIRED_CANONICAL_SKILLS = [
     "codegraph-context-discovery",
     "continuous-learning",
     "gap-reproduction",
+    "init-project",
     "module-intake",
     "playwright-investigation",
     "requirement-gap-analysis",

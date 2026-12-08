@@ -187,10 +187,10 @@ def test_hook_subprocess_fail_open_on_invalid_stdin():
 
 
 def test_skills_frontmatter_token_budget_and_rules_streamlining():
-    """T1: Verify 13 skill frontmatters and rules/AGENTS.md meet always-on token budget ceilings."""
+    """T1: Verify 14 skill frontmatters and rules/AGENTS.md meet always-on token budget ceilings."""
     skills_dir = PROJECT_ROOT / "skills"
     skill_files = sorted(skills_dir.glob("*/SKILL.md"))
-    assert len(skill_files) == 13
+    assert len(skill_files) == 14
 
     total_desc_chars = 0
     total_inner_fm_chars = 0
@@ -237,9 +237,9 @@ def test_module_intake_no_research_subagent_and_benchmark_scope():
 
 
 def test_zero_executable_python_scripts_in_skills_and_retain_image_notes():
-    """T3 & T7: Verify 0 executable `python scripts/` calls across 13 skills and retain image script notes."""
+    """T3 & T7: Verify 0 executable `python scripts/` calls across 14 skills and retain image script notes."""
     skill_files = sorted((PROJECT_ROOT / "skills").glob("*/SKILL.md"))
-    assert len(skill_files) == 13
+    assert len(skill_files) == 14
     hits = []
     cmd_pattern = re.compile(r"python3?(?:\s+-[^\s]+)*\s+(?:-m\s+scripts\.|scripts/)")
     for skill_file in skill_files:

@@ -20,6 +20,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Tuple, Union, Set
 
+try:
+    from scripts.workspace_config import resolve_qa_root
+except ImportError:
+    from workspace_config import resolve_qa_root
+
 logger = logging.getLogger(__name__)
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -500,7 +505,10 @@ def _dedup_list(items: List[Any]) -> List[Any]:
 
 class WorkflowStateManager:
     def __init__(self, workspace_root: Optional[str] = None, module_name: Optional[str] = None):
-        self.workspace_root = Path(workspace_root or os.getcwd()).resolve()
+        if workspace_root is not None:
+            self.workspace_root = Path(workspace_root).resolve()
+        else:
+            self.workspace_root = resolve_qa_root(None, Path.cwd())
         self.module_name = module_name
         self.state_file = _resolve_state_file(self.workspace_root, module_name)
 

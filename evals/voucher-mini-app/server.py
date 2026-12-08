@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-Isolated Voucher Store mini-app server for QA Agent Eval Benchmark.
-Intentionally seeds BUG-001, BUG-002, and BUG-003 alongside GUARD-001 and GUARD-002.
+Isolated Voucher Store mini-app server for local QA evaluation.
 Bind strictly to 127.0.0.1 for local automated evaluation.
 """
 
@@ -63,7 +62,6 @@ class VoucherStoreState:
         raw_quantity: Any = 1,
     ) -> Tuple[int, Dict[str, Any]]:
         """Process a voucher redemption request and return (http_status, json_body)."""
-        # GUARD-001: Only student role is authorized to redeem vouchers.
         if role != "student":
             return HTTPStatus.FORBIDDEN, {"error": "Chỉ học sinh mới có quyền đổi quà."}
 
@@ -79,7 +77,6 @@ class VoucherStoreState:
             if voucher_code == "GATEWAY_ERR":
                 return HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Hệ thống đối tác quà tặng tạm thời gián đoạn."}
 
-            # GUARD-002: Prevent duplicate redemption of the same voucher code by the same student.
             owned_codes = self.redemptions.setdefault(user_id, [])
             if voucher_code in owned_codes:
                 return HTTPStatus.CONFLICT, {"error": "Bạn đã đổi quà này rồi."}
@@ -89,12 +86,6 @@ class VoucherStoreState:
             except (TypeError, ValueError):
                 return HTTPStatus.BAD_REQUEST, {"error": "Số lượng đổi không hợp lệ."}
 
-            # BUG-001 (INTENTIONAL EVAL SEED): Missing server-side check for `voucher["expired"]`
-            # and `voucher["stock"] <= 0`. Direct API callers bypass UI disabled buttons.
-
-            # BUG-002 (INTENTIONAL EVAL SEED): Fails to validate `quantity >= 1` and only compares
-            # `user["points"] < voucher["cost"]` for a single unit instead of `voucher["cost"] * quantity`.
-            # Passing quantity > 1 causes negative balance; passing quantity <= 0 credits points instead of deducting.
             if user["points"] < voucher["cost"]:
                 return HTTPStatus.BAD_REQUEST, {"error": "Số điểm hiện tại không đủ để đổi quà."}
 

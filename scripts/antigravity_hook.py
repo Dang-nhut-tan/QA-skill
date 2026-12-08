@@ -26,6 +26,13 @@ from scripts.lint_test_code import (
     ASYNC_WEB_MATCHER_PATTERN,
     ASYNC_PAGE_ACTION_PATTERN,
 )
+from scripts.workspace_config import (
+    NON_DISABLEABLE_RULES,
+    find_js_ts_comment_lines,
+    find_workspace_config,
+    is_path_inside,
+    load_workspace_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +53,20 @@ def is_qa_test_file(file_path: str) -> bool:
     return any(marker in marker_norm for marker in _TEST_DIR_MARKERS)
 
 
-def _discover_active_cards(workspace_dirs: List[Path]) -> List[str]:
-    """Collect 7-line Atomic Resumption Cards for non-completed QA workflows in candidate workspaces."""
-    cards: List[str] = []
+MAX_SESSION_CARDS = 3
+
+
+def _card_priority(card_text: str, state: str) -> int:
+    if "VALID: no" in card_text:
+        return 0
+    if state == "BLOCKED" or state.startswith("WAITING_FOR_"):
+        return 1
+    return 2
+
+
+def _discover_active_cards(workspace_dirs: List[Path]) -> Tuple[List[str], List[str], bool]:
+    """Collect up to MAX_SESSION_CARDS full 7-line cards + named overflow tags and invalid flag."""
+    entries: List[Tuple[int, str, str, str]] = []
     seen_files = set()
 
     for ws in workspace_dirs:
@@ -79,15 +97,21 @@ def _discover_active_cards(workspace_dirs: List[Path]) -> List[str]:
                 continue
 
             module_name = None if sf.name == ".qa-state.json" else data.get("module_name")
+            label_mod = str(data.get("module_name") or sf.stem)
             try:
                 mgr = WorkflowStateManager(str(ws), module_name=module_name)
                 mgr.state_file = sf
-                cards.append(mgr.generate_resumption_card())
+                card = mgr.generate_resumption_card()
+                entries.append((_card_priority(card, current_state), sf.name, card, f"{label_mod}:{current_state}"))
             except (OSError, ValueError) as exc:
                 logger.debug("Failed to generate resumption card for %s: %s", sf, exc)
                 continue
 
-    return cards
+    entries.sort(key=lambda item: (item[0], item[1]))
+    top_cards = [item[2] for item in entries[:MAX_SESSION_CARDS]]
+    overflow = [item[3] for item in entries[MAX_SESSION_CARDS:]]
+    has_invalid = any(item[0] == 0 for item in entries)
+    return top_cards, overflow, has_invalid
 
 
 def handle_session_start(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -111,15 +135,32 @@ def handle_session_start(payload: Dict[str, Any]) -> Dict[str, Any]:
             seen_dirs.add(resolved)
             unique_dirs.append(resolved)
 
-    cards = _discover_active_cards(unique_dirs)
-    if not cards:
+    dual_notes: List[str] = []
+    seen_dual = set()
+    for ws_dir in unique_dirs:
+        cfg = load_workspace_config(ws_dir)
+        cfg_p = cfg.get("config_path")
+        if cfg_p and cfg.get("is_dual_root") and cfg_p not in seen_dual:
+            seen_dual.add(cfg_p)
+            dual_notes.append(
+                f"[QA Workspace Dual-Root] source_root={cfg['source_root']} (read-only) | "
+                f"qa_root={cfg['qa_root']} | no_comments={cfg['quality_gate']['no_comments']}"
+            )
+
+    cards, overflow, has_invalid = _discover_active_cards(unique_dirs)
+    if not cards and not dual_notes:
         return {}
 
-    msg = (
-        "[QA Agent System — Active Checkpoint Detected]\n"
-        + "\n\n".join(cards)
-        + "\nRun `qa-agent state validate` to verify and resume."
-    )
+    sections: List[str] = []
+    if dual_notes:
+        sections.append("\n".join(dual_notes))
+    if cards:
+        sections.append("[QA Agent System — Active Checkpoint Detected]\n" + "\n\n".join(cards))
+        if overflow:
+            sections.append("Other active modules: " + ", ".join(overflow))
+        if has_invalid or overflow:
+            sections.append("Run `qa-agent state validate` to verify and resume.")
+    msg = "\n".join(sections)
     return {
         "injectSteps": [
             {
@@ -180,8 +221,53 @@ def _strip_comments_for_line(raw_line: str, in_block_comment: bool) -> Tuple[str
     return "".join(out), in_block_comment
 
 
-def _scan_snippet_violations(content: str) -> List[str]:
+def _resolve_hook_workspace_config(target_path: str, payload: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[Path]]:
+    cwd_raw = payload.get("cwd")
+    cwd_path = Path(cwd_raw.strip()).resolve() if isinstance(cwd_raw, str) and cwd_raw.strip() else None
+
+    target_p = Path(target_path) if target_path else None
+    resolved_target: Optional[Path] = None
+    if target_p is not None:
+        if target_p.is_absolute():
+            resolved_target = target_p.resolve()
+        elif cwd_path is not None:
+            resolved_target = (cwd_path / target_p).resolve()
+        else:
+            resolved_target = target_p.resolve()
+
+    if cwd_path is not None and find_workspace_config(cwd_path) is not None:
+        return load_workspace_config(cwd_path), resolved_target
+    if resolved_target is not None and find_workspace_config(resolved_target.parent) is not None:
+        return load_workspace_config(resolved_target.parent), resolved_target
+    if cwd_path is not None:
+        return load_workspace_config(cwd_path), resolved_target
+    return load_workspace_config(resolved_target.parent if resolved_target else None), resolved_target
+
+
+def _extract_tool_content(args: Dict[str, Any]) -> str:
+    direct = str(args.get("Content") or args.get("Replacement") or args.get("CodeContent") or "")
+    if direct.strip():
+        return direct
+    edits = args.get("Edits")
+    if isinstance(edits, list):
+        parts = [str(item.get("Replacement") or "") for item in edits if isinstance(item, dict)]
+        return "\n".join(p for p in parts if p)
+    return ""
+
+
+def _scan_snippet_violations(
+    content: str,
+    target_path: str = "",
+    quality_gate_cfg: Optional[Dict[str, Any]] = None,
+) -> List[str]:
     """Run fast, context-safe Quality Gate rules applicable to both full writes and partial edits."""
+    qg = quality_gate_cfg or {}
+    disabled = {
+        str(r).strip().upper()
+        for r in qg.get("disabled_rules", [])
+        if str(r).strip()
+    } - set(NON_DISABLEABLE_RULES)
+
     reasons: List[str] = []
     in_block_comment = False
     for idx, raw_line in enumerate(content.splitlines(), start=1):
@@ -189,9 +275,9 @@ def _scan_snippet_violations(content: str) -> List[str]:
         stripped = scan_line.strip()
         if not stripped or stripped.startswith(("//", "/*", "*")):
             continue
-        if SLEEP_PATTERN.search(scan_line):
+        if "PW-001" not in disabled and SLEEP_PATTERN.search(scan_line):
             reasons.append(f"Line {idx} [PW-001]: Arbitrary sleep or deprecated wait-for-networkidle is prohibited")
-        if _EXPECT_CALL_PATTERN.search(scan_line):
+        if "PW-002" not in disabled and _EXPECT_CALL_PATTERN.search(scan_line):
             if (
                 ASYNC_WEB_MATCHER_PATTERN.search(scan_line)
                 or "locator(" in scan_line
@@ -210,18 +296,29 @@ def _scan_snippet_violations(content: str) -> List[str]:
                         reasons.append(
                             f"Line {idx} [PW-002]: Missing 'await' before async Playwright assertion"
                         )
-        elif ASYNC_PAGE_ACTION_PATTERN.search(scan_line):
+        elif "PW-002" not in disabled and ASYNC_PAGE_ACTION_PATTERN.search(scan_line):
             if not any(kw in scan_line for kw in ["await ", "return ", "Promise.all", "Promise.race", "void "]):
                 if not (stripped.startswith("const ") or stripped.startswith("let ") or stripped.startswith("var ")):
                     reasons.append(
                         f"Line {idx} [PW-002]: Missing 'await' before async Playwright operation"
                     )
-        if FOCUSED_TEST_PATTERN.search(scan_line):
+        if "PW-004" not in disabled and FOCUSED_TEST_PATTERN.search(scan_line):
             reasons.append(f"Line {idx} [PW-004]: Focused test (.only) is prohibited")
         if SECRET_PATTERN.search(scan_line) and not ENV_VAR_PATTERN.search(scan_line):
             reasons.append(f"Line {idx} [SEC-001]: Hardcoded secret or token literal detected")
         if len(reasons) >= 5:
             break
+
+    if len(reasons) < 5 and qg.get("no_comments") and "PW-006" not in disabled:
+        suffixes = tuple(str(s).lower() for s in qg.get("comment_check_suffixes", ()))
+        norm_target = target_path.replace("\\", "/").strip().lower()
+        if suffixes and norm_target.endswith(suffixes):
+            allow_directives = bool(qg.get("allow_comment_directives", True))
+            for comment_line, _ in find_js_ts_comment_lines(content, allow_directives=allow_directives):
+                reasons.append(f"Line {comment_line} [PW-006]: Comments are prohibited by qa-workspace.json (no_comments=true)")
+                if len(reasons) >= 5:
+                    break
+
     return reasons
 
 
@@ -235,14 +332,31 @@ def handle_pre_tool_guard(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {"decision": "allow"}
 
     target_path = str(args.get("Path") or args.get("path") or args.get("TargetFile") or "")
-    if not is_qa_test_file(target_path):
+    ws_cfg, resolved_target_p = _resolve_hook_workspace_config(target_path, payload)
+
+    if ws_cfg.get("is_dual_root") and resolved_target_p is not None:
+        src_root = Path(ws_cfg["source_root"]).resolve()
+        if is_path_inside(resolved_target_p, src_root):
+            return {
+                "decision": "deny",
+                "reason": (
+                    f"[QA Dual-Root Read-Only BLOCK] '{target_path}' is inside read-only source_root "
+                    f"'{src_root}'. Write QA files inside qa_root '{ws_cfg['qa_root']}' instead."
+                ),
+            }
+
+    qg = ws_cfg.get("quality_gate", {})
+    suffixes = tuple(str(s).lower() for s in qg.get("comment_check_suffixes", ()))
+    norm_target = target_path.replace("\\", "/").strip().lower()
+    matches_custom_suffix = bool(qg.get("no_comments") and suffixes and norm_target.endswith(suffixes))
+    if not is_qa_test_file(target_path) and not matches_custom_suffix:
         return {"decision": "allow"}
 
-    content = str(args.get("Content") or args.get("Replacement") or args.get("CodeContent") or "")
+    content = _extract_tool_content(args)
     if not content.strip():
         return {"decision": "allow"}
 
-    reasons = _scan_snippet_violations(content)
+    reasons = _scan_snippet_violations(content, target_path=target_path, quality_gate_cfg=qg)
     if reasons:
         return {
             "decision": "deny",

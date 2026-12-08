@@ -208,7 +208,7 @@ if __name__ == "__main__":
         with open(out_p, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
         print(f"[SAVED] Automation-ready test cases saved to: {out_p}")
-        print_ready_summary(res)
+        print_ready_summary(res, max_items=5)
         sys.exit(0)
 
     # 2. If output file requested (full workbook JSON)
@@ -218,7 +218,7 @@ if __name__ == "__main__":
         with open(out_p, "w", encoding="utf-8") as f:
             json.dump(res, f, indent=2, ensure_ascii=False)
         print(f"[SAVED] Full test cases saved to: {out_p}")
-        print_summary(res)
+        print_ready_summary(res, max_items=5)
         sys.exit(0)
 
     # 3. If single ID requested

@@ -1871,16 +1871,13 @@ class TestMultidimensionalTelemetry(unittest.TestCase):
         pw_inv = (PROJECT_ROOT / "skills" / "playwright-investigation" / "SKILL.md").read_text(encoding="utf-8")
         gaps_tpl = (PROJECT_ROOT / "references" / "requirement-gaps-template.md").read_text(encoding="utf-8")
         bug_tpl_path = PROJECT_ROOT / "references" / "bug-report-template.md"
-
-        self.assertTrue(bug_tpl_path.exists(), "references/bug-report-template.md must exist")
-        bug_tpl = bug_tpl_path.read_text(encoding="utf-8")
+        self.assertFalse(bug_tpl_path.exists(), "Deprecated references/bug-report-template.md should remain removed")
 
         # 1. Zero --debug or --headed execution commands in skills or templates
         for label, content in [
             ("gap-reproduction", gap_repro),
             ("playwright-investigation", pw_inv),
             ("requirement-gaps-template", gaps_tpl),
-            ("bug-report-template", bug_tpl),
         ]:
             self.assertNotIn("--project=chromium-desktop --debug", content, f"{label} must not recommend --debug")
             self.assertNotIn("--project=chromium-desktop --headed", content, f"{label} must not recommend --headed")
@@ -1896,8 +1893,6 @@ class TestMultidimensionalTelemetry(unittest.TestCase):
         self.assertIn("evidence/", gaps_tpl)
         self.assertIn("verify_and_embed_images.py", gaps_tpl)
         self.assertNotIn("-bug-report.md", gaps_tpl)
-        self.assertIn("evidence/", bug_tpl)
-        self.assertIn("verify_and_embed_images.py", bug_tpl)
 
     def test_option_c_coverage_first_istqb_techniques_no_fixed_quotas(self):
         """Verify testcase-design and risk matrix use Option C: Coverage-First + ISTQB techniques without fixed quotas."""

@@ -1,87 +1,36 @@
 # Global System Architecture & Cross-System Interaction Flows
 
-> **Discovery Timestamp:** <YYYY-MM-DD HH:MM:SS>  
-> **Source Repository:** `<repo-path>`  
-> **Scope:** High-Level System Topology & Cross-Subsystem Integration Landscape  
-> **Lifecycle Rule:** Generated once at Step 0 (`module-intake`). Reused across all module testing cycles.
-
----
+> **Generated:** `<YYYY-MM-DD>` | **Repo:** `<repo-path>` | **Lifecycle:** Generated once at Step 0 (`module-intake`) and reused across modules.
 
 ## 1. High-Level System Landscape & Subsystems Overview
+* **Paradigm:** `[Monolith / Modular Monolith / Microservices / Serverless]`
+* **Subsystems:**
 
-* **Architecture Paradigm:** [Monolithic / Modular Monolith / Microservices / Serverless Event-Driven]
-* **Core Subsystems / Service Domains:**
-  | Subsystem / Service Name | Technical Stack | Primary Responsibility | Exposed Interfaces |
-  | :--- | :--- | :--- | :--- |
-  | `[Auth & Identity Service]` | Node.js / Keycloak | User authentication, token issuance, RBAC | JWT, OAuth2 / OIDC, `/api/v1/auth` |
-  | `[Core Business Domain]` | TypeScript / Python | Primary business transactions & workflow engine | REST / tRPC / GraphQL, DB Tables |
-  | `[Notification / Messaging]` | Redis / RabbitMQ / SES | Email, SMS, push notifications, webhooks | Message Queue, Event Bus |
-  | `[Reporting / Analytics]` | PostgreSQL / ClickHouse | Auditing, ledger tracking, BI metrics | Read-only replicas, OLAP sync |
+| Subsystem | Stack | Responsibility | Exposed Interfaces |
+| :--- | :--- | :--- | :--- |
+| `[Auth / Identity]` | `[Node / Keycloak]` | AuthN, token issuance, RBAC | JWT, OAuth2, `/api/v1/auth` |
+| `[Core Domain]` | `[TS / Python]` | Primary workflows & persistence | REST/RPC/GraphQL, DB tables |
+| `[Async / Messaging]` | `[Redis / Queue]` | Notifications, webhooks, jobs | Event bus / Queue |
 
----
-
-## 2. Cross-System & Inter-Module Interaction Flows (Mermaid Flowchart)
-
-Global operational flow showing how user requests traverse across multiple subsystems and external systems:
-
+## 2. Cross-System & Inter-Module Interaction Flows
 ```mermaid
 flowchart TD
-    User(["Client / End-User"]) --> Gateway["[API Gateway / Ingress Router]"]
-
-    subgraph SecurityDomain ["Identity & Security Boundary"]
-        Gateway --> AuthVerify{"Token / Session Valid?"}
-        AuthVerify -->|No / Expired| AuthIDP["[Auth Provider] Refresh / Re-login"]
-        AuthVerify -->|Yes / Authorized| CoreRouter["[Service Dispatcher]"]
-    end
-
-    subgraph CoreServices ["Internal Core Services Ecosystem"]
-        CoreRouter --> TargetModule["[Target Module Under Test]"]
-        TargetModule --> UpstreamService["[Upstream Domain Service]"]
-        TargetModule --> DownstreamQueue["[Asynchronous Event Bus / Queue]"]
-    end
-
-    subgraph ExternalEcosystem ["External 3rd-Party & Partner Systems"]
-        TargetModule -.-> ExternalGateway["[3rd-Party Gateway / Payment / SMS]"]
-        ExternalGateway -.-> WebhookHandler["[Incoming Webhook Ingestion]"]
-        WebhookHandler --> TargetModule
-    end
-
-    subgraph DataPersistence ["Persistence & Audit Layer"]
-        TargetModule --> PrimaryDB[("Primary Database")]
-        DownstreamQueue --> AuditWorker["[Audit Logger & Ledger Sync]"]
-        AuditWorker --> AuditDB[("Audit Trail DB")]
-    end
+    User(["End-User"]) --> Gateway["API Gateway"]
+    Gateway --> Auth{"Session Valid?"}
+    Auth -->|No| Login["Auth Provider"]
+    Auth -->|Yes| Target["Target Module"]
+    Target --> Upstream["Upstream Service"]
+    Target -.-> Ext["3rd-Party API / Webhook"]
+    Target --> DB[("Primary DB")]
 ```
 
----
+## 3. External Boundaries & Shared Contracts
+* **3rd-Party Integrations:** `[Payment / Auth / Notification]` — verify timeouts, retry limits, webhook signature & replay protection.
+* **Shared Entities & State Machines:** `[User/Tenant DTO, Transaction states, Event topics]`.
 
-## 3. External Integrations & 3rd-Party Boundaries
-
-* **Third-Party Providers & APIs:**
-  * `[Payment Gateways]`: Webhook callbacks, idempotency keys, timeout thresholds.
-  * `[Authentication / Identity]`: OAuth2, SAML, Google/Microsoft SSO, LDAP.
-  * `[Notification Providers]`: Twilio, SendGrid, Firebase Cloud Messaging.
-* **Failure Modes & Fallback Strategies:**
-  * Mismatch between local retry loops and 3rd-party rate limits.
-  * Missing webhook signature verification or replay-attack vulnerabilities.
-
----
-
-## 4. Shared Data Contracts, Event Bus & Global State Machines
-
-* **Global Shared Entities & DTOs:**
-  * User Identity Model (`userId`, `roles`, `tenantId`).
-  * Transaction State Machine (e.g. `PENDING` $\rightarrow$ `PROCESSING` $\rightarrow$ `SETTLED` / `FAILED` / `REVERSED`).
-* **Message Broker / Event Topics:**
-  * Topic / Queue names, payload schemas, and serialization formats (JSON / Protobuf).
-
----
-
-## 5. Architectural Inconsistencies & Cross-System Blindspots Checklist
-
-*(Used by Step 2 `requirement-gap-analysis` to detect boundary bugs)*:
-1. **Unbounded Upstream Timeouts:** Does the target module block indefinitely if a downstream external API hangs?
-2. **Missing Distributed Idempotency:** Does the target module safely handle duplicate webhook deliveries or double-clicks?
-3. **State Desynchronization (Split-Brain):** Can the target module's local status change without updating the global transaction ledger?
-4. **Orphaned Side-Effects:** If a database transaction rolls back, are queued emails or external API calls also safely cancelled?
-5. **Permission Escalation across Boundaries:** Does an internal RPC call inherit the original user's RBAC scope or run as root/unrestricted?
+## 4. Cross-System Blindspots Checklist (for Step 2)
+1. **Unbounded Timeouts:** Does a hanging downstream API block the caller indefinitely?
+2. **Distributed Idempotency:** Are duplicate webhooks / double-clicks deduplicated?
+3. **Split-Brain State:** Can local status diverge from ledger/downstream state?
+4. **Orphaned Side-Effects:** Are queued jobs/emails cancelled on DB rollback?
+5. **Boundary RBAC:** Do internal RPC calls enforce the caller's original tenant/role scope?

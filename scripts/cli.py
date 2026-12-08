@@ -29,6 +29,7 @@ SUBCOMMANDS: Dict[str, str] = {
     "learn": "learn_manager.py",
     "benchmark": "token_benchmark.py",
     "eval": "eval_runner.py",
+    "workspace": "workspace_config.py",
     "validate": "validate_system.py",
     "hook": "antigravity_hook.py",
 }

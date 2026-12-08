@@ -28,6 +28,11 @@ from typing import List, Dict, Any, Tuple, Optional
 
 # Ensure scripts directory is in sys.path
 SCRIPT_DIR = Path(__file__).resolve().parent
+
+try:
+    from scripts.workspace_config import resolve_qa_root
+except ImportError:
+    from workspace_config import resolve_qa_root
 PROJECT_ROOT = SCRIPT_DIR.parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
@@ -189,10 +194,10 @@ def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
 
 
 def get_workspace_root(explicit_root: Optional[Path] = None) -> Path:
-    """Resolves the active workspace root, defaulting to the caller's working directory."""
+    """Resolves the active workspace root, defaulting to qa_root in qa-workspace.json or cwd."""
     if explicit_root is not None:
         return Path(explicit_root).resolve()
-    return Path.cwd().resolve()
+    return resolve_qa_root(None, Path.cwd())
 
 
 def get_git_files(mode: str, workspace_root: Optional[Path] = None) -> List[Path]:
@@ -314,6 +319,28 @@ def run_quality_gate(
     return (exit_code, report)
 
 
+def format_report_compact(report: Dict[str, Any]) -> None:
+    """Prints a token-lean summary of Quality Gate results."""
+    status = report["status"]
+    total = report["total_files"]
+    blocks = report["block_count"]
+    warns = report["warning_count"]
+    if status == "PASS":
+        print(f"[PASS] Quality Gate: {blocks} BLOCK, {warns} WARN ({total} files)")
+        return
+    print(f"[FAIL] Quality Gate: {blocks} BLOCK, {warns} WARN ({total} files)")
+    seen_remediations = set()
+    for file_key, violations in report.get("results", {}).items():
+        for v in violations:
+            sev = v.get("severity", "BLOCK")
+            rule_id = v.get("rule_id", "GENERAL")
+            print(f"  {file_key}:{v.get('line', 0)} [{sev}] [{rule_id}] {v.get('message')}")
+            rem = v.get("remediation")
+            if rem and rule_id not in seen_remediations:
+                seen_remediations.add(rule_id)
+                print(f"    --> Fix ({rule_id}): {rem}")
+
+
 def format_report_console(report: Dict[str, Any], strict: bool = False) -> None:
     """Prints a beautiful console summary of Quality Gate results."""
     print("=" * 64)
@@ -325,6 +352,7 @@ def format_report_console(report: Dict[str, Any], strict: bool = False) -> None:
     print(f"Files with violations   : {report['files_with_violations']}")
     print("-" * 64)
 
+    seen_remediations = set()
     for file_key, violations in report.get("results", {}).items():
         has_block = any(v.get("severity") == "BLOCK" for v in violations)
         status_tag = "[BLOCK]" if has_block else "[WARN]"
@@ -334,8 +362,10 @@ def format_report_console(report: Dict[str, Any], strict: bool = False) -> None:
             rule_id = v.get("rule_id", "GENERAL")
             rule_name = v.get("rule_name", "VIOLATION")
             print(f"  Line {v.get('line', 0)} [{sev}] [{rule_id}: {rule_name}]: {v.get('message')}")
-            if v.get("remediation"):
-                print(f"    --> Fix: {v.get('remediation')}")
+            rem = v.get("remediation")
+            if rem and rule_id not in seen_remediations:
+                seen_remediations.add(rule_id)
+                print(f"    --> Fix: {rem}")
 
     print("\n" + "=" * 64)
     if report["status"] == "PASS":
@@ -355,6 +385,7 @@ def main() -> int:
     parser.add_argument("--git-diff", action="store_true", help="Audit git changed files (HEAD)")
     parser.add_argument("--check-state", action="store_true", help="Audit .qa-state*.json state files against Group E contracts")
     parser.add_argument("--strict", action="store_true", help="Treat WARNINGs as failures (exit 1)")
+    parser.add_argument("--compact", "-c", action="store_true", help="Output token-lean summary")
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON format for AI agents")
     args = parser.parse_args()
 
@@ -388,6 +419,8 @@ def main() -> int:
 
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
+    elif args.compact:
+        format_report_compact(report)
     else:
         format_report_console(report, strict=args.strict)
 

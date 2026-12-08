@@ -307,13 +307,18 @@ def query_learnings(module_name: Optional[str] = None, target_skill: Optional[st
     for item in applied:
         if not item.get("active", True):
             continue
-        # Filter by target_skill if specified
+        # Filter by target_skill or target_skills list if specified
         if skill_clean:
-            item_skill = str(item.get("target_skill", "")).strip().lower()
-            if item_skill != skill_clean:
+            raw_skills = item.get("target_skills")
+            if isinstance(raw_skills, list) and raw_skills:
+                item_skills = {str(s).strip().lower() for s in raw_skills if str(s).strip()}
+            else:
+                scalar_skill = str(item.get("target_skill", "")).strip().lower()
+                item_skills = {scalar_skill} if scalar_skill else set()
+            if skill_clean not in item_skills:
                 continue
-        # Filter by module_name if specified
-        item_mod = str(item.get("module", "")).lower()
+        # Filter by module_name if specified (treat missing/empty module as "general")
+        item_mod = str(item.get("module") or "general").strip().lower() or "general"
         if mod_clean and (item_mod == mod_clean or mod_clean in item_mod):
             matching.append(item)
         elif not mod_clean or item_mod == "general":
@@ -321,6 +326,12 @@ def query_learnings(module_name: Optional[str] = None, target_skill: Optional[st
 
     # Return top 'limit' matches
     return matching[:limit]
+
+def _format_target_skills(entry: Dict[str, Any]) -> str:
+    raw_skills = entry.get("target_skills")
+    if isinstance(raw_skills, list) and raw_skills:
+        return ", ".join(str(s) for s in raw_skills)
+    return str(entry.get("target_skill", "general"))
 
 def list_learnings(as_json: bool = False, project_root: Optional[str] = None) -> None:
     primary_file, data, loaded_files = _load_merged_learnings(project_root)
@@ -335,11 +346,11 @@ def list_learnings(as_json: bool = False, project_root: Optional[str] = None) ->
     if props:
         print("\nPending Proposals:")
         for p in props:
-            print(f"  - [{p['id']}] {p['title']} (Target: {p['target_skill']})")
+            print(f"  - [{p['id']}] {p['title']} (Target: {_format_target_skills(p)})")
     if apps:
         print("\nApplied Learnings:")
         for a in apps:
-            print(f"  - [{a['id']}] {a['title']} -> {a['target_skill']}")
+            print(f"  - [{a['id']}] {a['title']} -> {_format_target_skills(a)}")
 
 if __name__ == "__main__":
     import argparse

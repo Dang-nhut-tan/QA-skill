@@ -22,6 +22,11 @@ import logging
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List
 
+try:
+    from scripts.workspace_config import ensure_git_info_exclude, load_workspace_config, resolve_source_root
+except ImportError:
+    from workspace_config import ensure_git_info_exclude, load_workspace_config, resolve_source_root
+
 logger = logging.getLogger(__name__)
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -50,6 +55,7 @@ class CodeGraphPreflight:
             "db_healthy": False,
             "index_freshness": False,
             "status": "NOT_READY",
+            "read_only_fallback": False,
             "diagnostics": [],
             "checks": {}
         }
@@ -118,9 +124,20 @@ class CodeGraphPreflight:
             return False, msg
 
         if not os.access(self.repo_path, os.W_OK):
-            msg = f"Target repository path is not writable: {self.repo_path}"
-            self.results["diagnostics"].append(msg)
-            return False, msg
+            has_existing_db = self.db_path.exists() and self.db_path.stat().st_size > 0
+            ws_cfg = load_workspace_config()
+            if has_existing_db:
+                self.results["read_only_fallback"] = True
+                self.results["diagnostics"].append("Source repo is read-only; using existing .codegraph/codegraph.db")
+            elif ws_cfg.get("is_dual_root"):
+                self.results["read_only_fallback"] = True
+                self.results["diagnostics"].append(
+                    "Source repo is read-only and has no .codegraph/codegraph.db; using Python AST fallback without writing to source_root."
+                )
+            else:
+                msg = f"Target repository path is not writable: {self.repo_path}"
+                self.results["diagnostics"].append(msg)
+                return False, msg
 
         # Check for standard project markers to prevent initializing random folders
         has_marker = any((self.repo_path / m).exists() for m in PROJECT_MARKERS)
@@ -143,7 +160,11 @@ class CodeGraphPreflight:
     def check_and_recover_initialization(self, auto_init: bool = True) -> bool:
         has_db, msg = self.check_db_initialized()
         if has_db:
+            ensure_git_info_exclude(self.repo_path, ".codegraph/")
             return True
+
+        if self.results.get("read_only_fallback"):
+            return False
 
         if not auto_init:
             self.results["diagnostics"].append(f"{msg} and auto-init is disabled.")
@@ -168,6 +189,7 @@ class CodeGraphPreflight:
             )
             if res.returncode == 0 and self.db_path.exists() and self.db_path.stat().st_size > 0:
                 self.results["db_initialized"] = True
+                ensure_git_info_exclude(self.repo_path, ".codegraph/")
                 return True
             else:
                 err_msg = res.stderr.strip() or res.stdout.strip()
@@ -333,6 +355,8 @@ class CodeGraphPreflight:
             and self.results["index_freshness"]
         ):
             self.results["status"] = "READY"
+        elif self.results.get("read_only_fallback") and self.results["repo_valid"] and not self.results["db_initialized"]:
+            self.results["status"] = "FALLBACK_AST_ONLY"
         else:
             self.results["status"] = "BLOCKED"
         return self.results
@@ -344,7 +368,12 @@ class CodeGraphPreflight:
         s_init = "PASS" if r["db_initialized"] else "FAIL"
         s_hlth = "PASS" if r["db_healthy"] else "FAIL"
         s_frsh = "PASS" if r["index_freshness"] else "FAIL"
-        s_ctx  = "READY" if r["status"] == "READY" else "BLOCKED"
+        if r["status"] == "READY":
+            s_ctx = "READY"
+        elif r["status"] == "FALLBACK_AST_ONLY":
+            s_ctx = "FALLBACK_AST_ONLY (DEGRADED — AST regex only; no CodeGraph DB)"
+        else:
+            s_ctx = "BLOCKED"
 
         lines = [
             "[CodeGraph Preflight]",
@@ -367,17 +396,18 @@ class CodeGraphPreflight:
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="CodeGraph Preflight & Health Verification")
-    parser.add_argument("repo", nargs="?", default=".", help="Target repository path (default: current directory)")
+    parser.add_argument("repo", nargs="?", default=None, help="Target repository path (default: qa-workspace.json source_root or current directory)")
     parser.add_argument("--no-init", action="store_true", help="Do not auto-initialize if database is missing")
     parser.add_argument("--no-sync", action="store_true", help="Do not auto-sync if database is outdated")
     parser.add_argument("--json", action="store_true", help="Output raw JSON result")
 
     args = parser.parse_args()
-    pf = CodeGraphPreflight(Path(args.repo))
+    target_repo = resolve_source_root(args.repo)
+    pf = CodeGraphPreflight(target_repo)
     res = pf.run_preflight(auto_init=not args.no_init, auto_sync=not args.no_sync)
 
     if args.json:
         print(json.dumps(res, indent=2, ensure_ascii=False))
     else:
         print(pf.format_report())
-    sys.exit(0 if res["status"] == "READY" else 1)
+    sys.exit(0 if res["status"] in ("READY", "FALLBACK_AST_ONLY") else 1)

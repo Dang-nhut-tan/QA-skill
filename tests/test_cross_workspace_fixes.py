@@ -256,3 +256,129 @@ def test_validate_system_playwright_cli_falls_back_to_system_root(tmp_path, monk
     status_blocked, msg_blocked = validate_system.check_playwright_cli()
     assert status_blocked == "BLOCKED"
     assert "local/plugin node_modules" in msg_blocked
+
+
+def test_learn_manager_target_skills_list_and_default_general_module(tmp_path, monkeypatch):
+    """Verify target_skills list matching and missing module defaulting to 'general'."""
+    monkeypatch.delenv("QA_PROJECT_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    # Local learning without 'module' field using target_skills list
+    local_store = tmp_path / ".qa-learnings.json"
+    local_store.write_text(
+        json.dumps(
+            {
+                "proposals": [],
+                "applied": [
+                    {
+                        "id": "LRN-LOCAL-01",
+                        "title": "Cross-skill general rule without explicit module",
+                        "issue": "Missing module key",
+                        "root_cause": "Legacy entry",
+                        "solution": "Treat missing module as general",
+                        "target_skills": ["automation-implementation", "gap-reproduction"],
+                        "status": "APPLIED",
+                        "active": True,
+                    }
+                ],
+                "_version": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    hits_auto = query_learnings(module_name="Checkout", target_skill="automation-implementation", limit=20)
+    ids_auto = {item["id"] for item in hits_auto}
+    assert "LRN-LOCAL-01" in ids_auto
+    assert "LRN-015" in ids_auto  # Matched via bundled target_skills list
+
+    hits_pw = query_learnings(module_name="AnyModule", target_skill="playwright-investigation", limit=20)
+    ids_pw = {item["id"] for item in hits_pw}
+    assert "LRN-001" in ids_pw  # Matched via bundled target_skills list
+    assert "LRN-005" in ids_pw
+    assert "LRN-007" in ids_pw
+
+
+def test_quality_gate_compact_and_deduplicated_fix_lines(tmp_path, capsys):
+    """Verify --compact prints 1-line PASS and deduplicates repeated --> Fix lines per rule_id."""
+    clean_spec = tmp_path / "clean.spec.ts"
+    clean_spec.write_text(
+        "test('TC-001: ok', async ({ page }) => {\n"
+        "  await expect(page.getByRole('button')).toBeVisible();\n"
+        "});\n",
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+    rc_pass = cli_main(["quality-gate", "--compact", str(clean_spec)])
+    out_pass = capsys.readouterr().out.strip()
+    assert rc_pass == 0
+    assert len(out_pass.splitlines()) == 1
+    assert "[PASS] Quality Gate:" in out_pass
+
+    bad_sleep = "await page." + "waitForTimeout(500);"
+    bad_spec = tmp_path / "double-sleep.spec.ts"
+    bad_spec.write_text(
+        "test('TC-002: sleeps', async ({ page }) => {\n"
+        f"  {bad_sleep}\n"
+        f"  {bad_sleep}\n"
+        "});\n",
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+    rc_fail = cli_main(["quality-gate", "--compact", str(bad_spec)])
+    out_fail = capsys.readouterr().out
+    assert rc_fail == 1
+    assert out_fail.count("[PW-001]") == 2
+    assert out_fail.count("--> Fix (PW-001):") == 1
+
+
+def test_session_start_hook_caps_at_three_cards_with_priority_and_overflow(tmp_path):
+    """Verify SessionStart caps full cards at 3, prioritizes invalid/blocked states, and lists overflow."""
+    from scripts.antigravity_hook import handle_session_start
+    from scripts.state_manager import WorkflowStateManager
+
+    for mod in ("alpha", "beta", "gamma"):
+        mgr = WorkflowStateManager(str(tmp_path), module_name=mod)
+        mgr.init_state(mod, {"root": str(tmp_path)}, execution_mode="standard")
+
+    waiting_mgr = WorkflowStateManager(str(tmp_path), module_name="delta")
+    waiting_mgr.init_state("delta", {"root": str(tmp_path)}, execution_mode="standard")
+    waiting_mgr.transition("CONTEXT_DISCOVERY", "ok")
+    waiting_mgr.transition("GAP_ANALYSIS", "ok")
+    waiting_mgr.transition("RUNTIME_INVESTIGATION", "ok")
+    waiting_mgr.transition("TESTCASE_GENERATION", "ok")
+    waiting_mgr.transition("TESTCASE_REVIEW", "ok")
+    waiting_mgr.transition("WAITING_FOR_APPROVED_TESTCASES", "gate2")
+
+    invalid_file = tmp_path / ".qa-state-zeta.json"
+    invalid_file.write_text(
+        json.dumps({"module_name": "zeta", "current_state": "BROKEN_STATE", "execution_mode": "standard"}),
+        encoding="utf-8",
+    )
+
+    res = handle_session_start({"workspacePaths": [str(tmp_path)]})
+    msg = res["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert msg.count("VALID:") == 3
+    assert msg.index("MODULE: zeta") < msg.index("MODULE: delta")
+    assert "Other active modules:" in msg
+    assert "qa-agent state validate" in msg
+
+
+def test_token_benchmark_ignores_build_and_vendor_dirs(tmp_path):
+    """Verify audit_plugin_tokens excludes build/, dist/, node_modules/, and telemetry/."""
+    from scripts.token_benchmark import audit_plugin_tokens
+
+    plugin_dir = tmp_path / "demo-plugin"
+    (plugin_dir / "skills" / "s1").mkdir(parents=True)
+    (plugin_dir / "skills" / "s1" / "SKILL.md").write_text("# Real Skill\nContent\n", encoding="utf-8")
+    (plugin_dir / "build" / "lib" / "skills" / "s1").mkdir(parents=True)
+    (plugin_dir / "build" / "lib" / "skills" / "s1" / "SKILL.md").write_text("# Duplicate Build\n" * 200, encoding="utf-8")
+    (plugin_dir / "node_modules" / "pkg").mkdir(parents=True)
+    (plugin_dir / "node_modules" / "pkg" / "schema.json").write_text('{"huge": "' + "x" * 5000 + '"}', encoding="utf-8")
+    (plugin_dir / "telemetry").mkdir(parents=True)
+    (plugin_dir / "telemetry" / "run.json").write_text('{"log": "' + "y" * 5000 + '"}', encoding="utf-8")
+
+    metrics = audit_plugin_tokens(tmp_path)
+    assert metrics["demo-plugin"]["files"] == 1
+    assert metrics["demo-plugin"]["tokens"] < 50
+

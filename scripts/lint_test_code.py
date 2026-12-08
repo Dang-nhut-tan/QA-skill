@@ -11,6 +11,7 @@ Group A — Playwright:
 - PW-003 (TRACEABILITY_VIOLATION): Requires traceable TC/GAP/GUARD IDs in test titles [BLOCK]
 - PW-004 (FOCUSED_TEST_VIOLATION): Prohibits test.only() and ungrounded test.skip() [BLOCK]
 - PW-005 (LOCATOR_QUALITY_WARNING): Flags fragile locators (absolute XPath, deep DOM chains) [WARNING]
+- PW-006 (NO_COMMENTS_VIOLATION): Prohibits JS/TS comments when enabled in qa-workspace.json [BLOCK]
 
 Group B — Security:
 - SEC-001 (HARDCODED_SECRET_VIOLATION): Flags raw credentials, tokens, keys [BLOCK]
@@ -38,6 +39,19 @@ import os
 import ast
 from pathlib import Path
 from typing import List, Tuple, Optional, Dict, Any
+
+try:
+    from scripts.workspace_config import (
+        NON_DISABLEABLE_RULES,
+        find_js_ts_comment_lines,
+        load_workspace_config,
+    )
+except ImportError:
+    from workspace_config import (
+        NON_DISABLEABLE_RULES,
+        find_js_ts_comment_lines,
+        load_workspace_config,
+    )
 
 class LintViolation(tuple):
     """
@@ -267,7 +281,7 @@ def lint_python_ast(content: str, file_path: Path) -> List[LintViolation]:
     return violations
 
 
-def lint_file(file_path: Path) -> List[LintViolation]:
+def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None) -> List[LintViolation]:
     """
     Lints a single source or test file.
     Returns a list of LintViolation objects (backward-compatible with 3-tuples).
@@ -522,6 +536,34 @@ def lint_file(file_path: Path) -> List[LintViolation]:
             rule_id="QA-006",
             remediation="Add explicit web-first assertions: await expect(locator).toBeVisible()."
         ))
+
+    cfg = workspace_config
+    if cfg is None:
+        start_dir = file_path.parent if file_path.parent.exists() else Path.cwd()
+        cfg = load_workspace_config(start_dir)
+    qg = cfg.get("quality_gate", {}) if isinstance(cfg, dict) else {}
+
+    if is_js_ts and qg.get("no_comments"):
+        suffixes = tuple(str(s).lower() for s in qg.get("comment_check_suffixes", ()))
+        if suffixes and file_path.name.lower().endswith(suffixes):
+            allow_directives = bool(qg.get("allow_comment_directives", True))
+            for comment_line, snippet in find_js_ts_comment_lines(content, allow_directives=allow_directives):
+                violations.append(LintViolation(
+                    comment_line,
+                    "NO_COMMENTS_VIOLATION",
+                    f"Comments are prohibited by qa-workspace.json (no_comments=true): '{snippet}'",
+                    severity="BLOCK",
+                    rule_id="PW-006",
+                    remediation="Remove comments and express intent via descriptive names and await test.step(...).",
+                ))
+
+    disabled = {
+        str(r).strip().upper()
+        for r in qg.get("disabled_rules", [])
+        if str(r).strip()
+    } - set(NON_DISABLEABLE_RULES)
+    if disabled:
+        violations = [v for v in violations if getattr(v, "rule_id", "") not in disabled]
 
     return violations
 

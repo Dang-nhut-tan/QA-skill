@@ -23,6 +23,11 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
+try:
+    from scripts.workspace_config import resolve_source_root
+except ImportError:
+    from workspace_config import resolve_source_root
+
 logger = logging.getLogger(__name__)
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -705,72 +710,6 @@ class MethodDiscoveryEngine:
                 candidates.extend(adapter.discover(self.repo_path, action_name, scope_hint))
             except Exception as exc:
                 logger.warning("Adapter %s failed: %s", getattr(adapter, 'language', 'unknown'), exc)
-        if candidates:
-            return candidates
-        search_terms = self._get_search_terms(action_name)
-        action_pattern = "|".join(re.escape(t) for t in sorted(search_terms, key=len, reverse=True))
-
-        target_dirs = list(PAGE_OBJECT_DIRS)
-        if scope_hint:
-            target_dirs.insert(0, scope_hint)
-
-        p_patterns = [
-            # standard / async method: async methodName(...) { or methodName(...) {
-            re.compile(rf'(?:async\s+)?([a-zA-Z0-9_$]*(?:{action_pattern})[a-zA-Z0-9_$]*)\s*\((.*?)\)\s*(?::\s*[^{{]+)?\{{', re.IGNORECASE | re.DOTALL),
-            # arrow function: const methodName = async (...) =>
-            re.compile(rf'(?:export\s+)?(?:const|let|var)\s+([a-zA-Z0-9_$]*(?:{action_pattern})[a-zA-Z0-9_$]*)\s*=\s*(?:async\s*)?\((.*?)\)\s*(?::\s*[^=]+)?=>', re.IGNORECASE | re.DOTALL),
-            # object method: methodName(...) : Type {
-            re.compile(rf'([a-zA-Z0-9_$]*(?:{action_pattern})[a-zA-Z0-9_$]*)\s*\((.*?)\)\s*(?::\s*([^{{]+))?\{{', re.IGNORECASE | re.DOTALL)
-        ]
-
-        seen_candidates = set()
-
-        for td in target_dirs:
-            dir_p = self.repo_path / td
-            if not dir_p.is_dir():
-                continue
-            for root, _, files in os.walk(dir_p):
-                for f in files:
-                    if f.endswith((".ts", ".tsx", ".js", ".mjs", ".jsx")):
-                        f_path = Path(root) / f
-                        try:
-                            content = f_path.read_text(encoding="utf-8", errors="ignore")
-                            rel_p = f_path.relative_to(self.repo_path).as_posix()
-                            total_lines = content.count("\n") + 1
-
-                            for p_regex in p_patterns:
-                                for match in p_regex.finditer(content):
-                                    m_name = match.group(1).replace("async", "").strip()
-                                    if not m_name or not any(t in m_name.lower() for t in search_terms):
-                                        continue
-
-                                    start_pos = match.start()
-                                    start_line = content[:start_pos].count("\n") + 1
-                                    cand_key = f"{rel_p}:{m_name}:{start_line}"
-                                    if cand_key in seen_candidates:
-                                        continue
-                                    seen_candidates.add(cand_key)
-
-                                    # Extract matched signature snippet (compacted to single line)
-                                    sig_raw = match.group(0).rstrip("{").strip()
-                                    sig_compact = " ".join(line.strip() for line in sig_raw.splitlines())
-
-                                    candidates.append({
-                                        "id": f"fallback:{rel_p}:{start_line}",
-                                        "kind": "method/function",
-                                        "name": m_name,
-                                        "qualified_name": f"{rel_p}::{m_name}",
-                                        "file_path": rel_p,
-                                        "start_line": start_line,
-                                        "end_line": min(find_block_end(content, start_pos), total_lines),
-                                        "signature": sig_compact,
-                                        "docstring": "",
-                                        "is_exported": "export" in sig_compact,
-                                        "source": "fallback_ast_scan"
-                                    })
-                        except (OSError, UnicodeError) as exc:
-                            logger.warning("Unable to inspect fallback source %s: %s", f_path, exc)
-
         return candidates
     def get_progressive_context(self, candidate: Dict[str, Any], level: int = 2, target_level: Optional[int] = None) -> Dict[str, Any]:
         """
@@ -956,7 +895,7 @@ class MethodDiscoveryEngine:
             score += 10
 
         return score
-    def discover_and_evaluate(self, action_name: str, scope_hint: Optional[str] = None) -> Dict[str, Any]:
+    def discover_and_evaluate(self, action_name: str, scope_hint: Optional[str] = None, level: int = 4) -> Dict[str, Any]:
         """
         Executes end-to-end discovery: CodeGraph -> Fallback -> Classification -> Progressive Context.
         """
@@ -977,7 +916,7 @@ class MethodDiscoveryEngine:
         ranked_candidates = sorted(candidates, key=lambda c: self.score_candidate(action_name, c), reverse=True)
         top_cand = ranked_candidates[0]
         classification, reason = self.classify_reuse(action_name, top_cand)
-        prog_ctx = self.get_progressive_context(top_cand, level=4)
+        prog_ctx = self.get_progressive_context(top_cand, level=level)
 
         return {
             "action": action_name,
@@ -1236,14 +1175,16 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="CodeGraph Method Discovery & Reuse Engine")
     parser.add_argument("action", help="Action or method name to search (e.g. 'login', 'add', 'submitInquiry')")
-    parser.add_argument("--repo", default=".", help="Repository root path (default: current directory)")
+    parser.add_argument("--repo", default=None, help="Repository root path (default: qa-workspace.json source_root or current directory)")
     parser.add_argument("--scope", help="Optional file or module scope hint")
+    parser.add_argument("--level", type=int, default=2, choices=[1, 2, 3, 4, 5], help="Progressive context depth level (default: 2)")
     parser.add_argument("--json", action="store_true", help="Output raw JSON")
     parser.add_argument("-o", "--output", help="Write full JSON to file and print compact summary")
 
     args = parser.parse_args()
-    engine = MethodDiscoveryEngine(Path(args.repo))
-    res = engine.discover_and_evaluate(args.action, args.scope)
+    target_repo = resolve_source_root(args.repo)
+    engine = MethodDiscoveryEngine(target_repo)
+    res = engine.discover_and_evaluate(args.action, args.scope, level=args.level)
     engine.close()
 
     if args.output:
