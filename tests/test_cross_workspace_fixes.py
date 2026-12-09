@@ -382,3 +382,22 @@ def test_token_benchmark_ignores_build_and_vendor_dirs(tmp_path):
     assert metrics["demo-plugin"]["files"] == 1
     assert metrics["demo-plugin"]["tokens"] < 50
 
+
+def test_bug_reporting_skill_contract_and_step3_isolation():
+    """Verify Skill #15 bug-reporting provides sanitized GitHub-ready templates without re-introducing Step 3 bug-report.md."""
+    skill_path = PROJECT_ROOT / "skills" / "bug-reporting" / "SKILL.md"
+    assert skill_path.is_file()
+    text = skill_path.read_text(encoding="utf-8")
+    assert "name: bug-reporting" in text
+    assert "CONFIRMED_GUARD" in text
+    assert "<REDACTED>" in text
+    assert "Steps to Reproduce" in text
+    assert "Actual Result" in text
+    assert "Expected Result" in text
+    assert "Root Cause & Code Location" in text
+    assert "File:Line" in text
+    assert "<details>" in text
+    assert "gh issue create" in text
+    assert not (PROJECT_ROOT / "references" / "bug-report-template.md").exists()
+
+

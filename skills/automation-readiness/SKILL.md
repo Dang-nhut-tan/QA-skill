@@ -1,6 +1,6 @@
 ---
 name: automation-readiness
-description: Ingests approved Excel workbooks, validates schema, filters Automation Ready = Yes without altering expected results, and scopes Phase 6.1.
+description: Ingests approved Excel workbooks, validates schema, filters Automation Ready = Yes without altering expected results.
 ---
 
 # Skill: Automation Readiness Assessment (Phase 6.1)

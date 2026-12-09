@@ -4,8 +4,8 @@
 
 ![Platform: Google Antigravity Only](https://img.shields.io/badge/Platform-Google_Antigravity_Only-4285F4?style=for-the-badge&logo=google&logoColor=white)
 ![Version: v1.2.0](https://img.shields.io/badge/Version-v1.2.0-0EA5E9?style=for-the-badge)
-![Skills: 14 Skills](https://img.shields.io/badge/Skills-14_Skills-2563EB?style=for-the-badge)
-![Test Suite: 256 Passed](https://img.shields.io/badge/Test_Suite-256_PASSED-16A34A?style=for-the-badge)
+![Skills: 15 Skills](https://img.shields.io/badge/Skills-15_Skills-2563EB?style=for-the-badge)
+![Test Suite: 257 Passed](https://img.shields.io/badge/Test_Suite-257_PASSED-16A34A?style=for-the-badge)
 ![Architecture: 9/9 Validated](https://img.shields.io/badge/Architecture-9%2F9_VALIDATED-0D9488?style=for-the-badge)
 
 **Trợ lý AI kiểm thử phần mềm chạy trực tiếp trên Google Antigravity.**  
@@ -14,7 +14,7 @@
 </div>
 
 > [!IMPORTANT]
-> Plugin này được thiết kế **riêng cho Google Antigravity** (`14` Skills, Subagent `api-investigator`, Hooks `SessionStart` / `PreToolUse` và CLI toàn cục `qa-agent`). Bạn chỉ cần cài **1 lần duy nhất** trên máy, **không cần copy `scripts/` vào từng dự án**.
+> Plugin này được thiết kế **riêng cho Google Antigravity** (`15` Skills, Subagent `api-investigator`, Hooks `SessionStart` / `PreToolUse` và CLI toàn cục `qa-agent`). Bạn chỉ cần cài **1 lần duy nhất** trên máy, **không cần copy `scripts/` vào từng dự án**.
 
 ---
 
@@ -114,6 +114,7 @@ Bạn không cần nhớ tên skill hay lệnh phức tạp — chỉ cần mở
 | **Soát lỗi nhanh trước khi merge** | `quick` *(≤ 60s)* | `Chạy quick mode soát nhanh luồng đặt hàng trong file src/features/order.ts` | Hotfix, review PR gấp, chỉ cần báo cáo lỗi nhanh (không cần xuất Excel). |
 | **Test tính năng nhạy cảm / tiền bạc** | `critical` | `Kiểm thử phân hệ "Thanh toán" theo chế độ critical trên staging, kiểm tra cả phân quyền và bấm đúp.` | Thanh toán, hóa đơn, ví điểm, phân quyền (RBAC), bảo mật dữ liệu. |
 | **Làm dở, hôm sau chạy tiếp** | Resume | `Kiểm tra trạng thái .qa-state và tiếp tục quy trình QA.` | Khi bạn tắt máy, đổi phiên chat mới hoặc vừa sửa xong file Excel. |
+| **Viết phiếu báo lỗi (GitHub Issue)** | On-demand (`bug-reporting`) | `Viết phiếu báo lỗi chuẩn GitHub Issue cho GAP-01 trong voucher-gaps.md` *(hoặc dán log/ảnh lỗi trực tiếp)* | Khi cần copy-paste phiếu lỗi sạch (đã che secret) hoặc đẩy lên GitHub Issues / Jira / ClickUp. |
 | **Lưu kinh nghiệm lỗi hay gặp** | `/learn` | `Lưu bài học này lại bằng /learn để lần sau gặp lỗi tương tự tự tránh.` | Khi AI vừa xử lý xong một lỗi locator/timing đặc thù của dự án. |
 
 > [!NOTE]

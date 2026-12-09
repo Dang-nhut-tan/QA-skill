@@ -1,6 +1,6 @@
 ---
 name: playwright-investigation
-description: Verifies UI gaps live via Playwright CLI/MCP, captures DevTools diagnostics and 2-3 annotated screenshots embedded directly in <module>-gaps.md at Step 3A.
+description: Verifies UI gaps via Playwright CLI/MCP, captures DevTools logs and 2-3 annotated screenshots in <module>-gaps.md at Step 3A.
 ---
 
 # Skill: Playwright Live UI Verification & Visual Proof (Step 3A)

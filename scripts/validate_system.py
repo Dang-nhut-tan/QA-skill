@@ -29,6 +29,7 @@ REQUIRED_CANONICAL_SKILLS = [
     "api-investigation",
     "automation-implementation",
     "automation-readiness",
+    "bug-reporting",
     "codegraph-context-discovery",
     "continuous-learning",
     "gap-reproduction",

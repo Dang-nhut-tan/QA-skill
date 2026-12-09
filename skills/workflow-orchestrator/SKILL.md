@@ -1,12 +1,12 @@
 ---
 name: workflow-orchestrator
-description: Coordinates the end-to-end QA lifecycle, adaptive modes, safety and human gates, and checkpoint resumption across all 14 QA skills.
+description: Coordinates the QA lifecycle, adaptive modes, safety/human gates, and checkpoint resumption across all 15 QA skills.
 ---
 
 # Skill: QA Workflow Orchestrator
 
 ## 1. Purpose & Inputs
-* **Purpose:** Central lifecycle governor coordinating the 14 canonical skills, `.qa-state*.json` checkpoints, safety/human gates, and session resumption.
+* **Purpose:** Central lifecycle governor coordinating the 15 canonical skills, `.qa-state*.json` checkpoints, safety/human gates, and session resumption.
 * **Inputs:** Module name, requirements/codebase context, mode (`quick`, `standard`, `critical`), and `.qa-state*.json`.
 
 ## 2. Adaptive Execution Modes

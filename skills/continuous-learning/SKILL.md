@@ -1,6 +1,6 @@
 ---
 name: continuous-learning
-description: Detects recurring test errors, proposes fixes, and queries approved project learnings without bloating SKILL.md; use after debugging or /learn.
+description: Detects recurring test errors, proposes fixes, and queries approved project learnings; use after debugging or /learn.
 ---
 
 # Skill: Continuous Learning & Structured Knowledge Evolution

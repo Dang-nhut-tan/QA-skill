@@ -22,6 +22,7 @@ Senior QA Automation Architect & AI Agent Engineer operating reliable, evidence-
 * **Step 6 (`automation-readiness`, `automation-implementation`):** SHA-256 Gate 2 filter → CodeGraph POM reuse → Quality-Gate-clean Playwright specs.
 * **Step 7 (`test-execution-debugging`, `continuous-learning`):** CLI execution, ≤ 2 auto-repairs, `qa-agent learn` proposals.
 * **Dual-Root Setup (`init-project`):** `qa-agent workspace init --source <dev_repo> --dir <qa_repo> --git-init`.
+* **Bug Reporting (`bug-reporting`, on-demand):** Drafts sanitized GitHub-Issue & tracker-ready Markdown bug reports from `<module>-gaps.md`, evidence, or ad-hoc tester notes (never replaces Step 3 `<module>-gaps.md`).
 
 ## 3. Strict Guardrails
 * **PROHIBITED:** Starting automation without Human Gate 2 approval, or altering user-approved expected results during debugging.

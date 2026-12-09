@@ -1,6 +1,6 @@
 ---
 name: requirement-gap-analysis
-description: Audits code AST against specs and benchmarks for UX and technical risks, compiling numbered <module>-gaps.md; use at Step 2 (GAP_ANALYSIS).
+description: Audits code AST against specs and benchmarks for UX/technical risks, compiling numbered <module>-gaps.md at Step 2.
 ---
 
 # Skill: Requirement Gap Analysis (Step 2)
