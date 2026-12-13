@@ -179,6 +179,7 @@ def test_pyproject_and_requirements_packaging_hygiene():
 
     dev_deps = pyproject["project"]["optional-dependencies"]["dev"]
     assert any(d.lower().startswith("pyyaml") for d in dev_deps)
+    assert any(d.lower().startswith("jsonschema") for d in dev_deps)
 
     scripts_ep = pyproject["project"]["scripts"]
     assert scripts_ep["qa-agent"] == "qa_agent_system.scripts.cli:main"
@@ -216,6 +217,7 @@ def test_pyproject_and_requirements_packaging_hygiene():
         if line.strip() and not line.strip().startswith("#")
     ]
     assert any(line.lower().startswith("pyyaml") for line in req_dev_lines)
+    assert any(line.lower().startswith("jsonschema") for line in req_dev_lines)
 
 
 def test_project_learnings_not_gitignored():
