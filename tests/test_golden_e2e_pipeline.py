@@ -198,6 +198,8 @@ def test_golden_order_full_e2e_pipeline(tmp_path):
         shell=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         cwd=str(PROJECT_ROOT)
     )
     assert res_ui.returncode == 0, f"Playwright UI Bug repro spec failed: {res_ui.stderr}\nstdout: {res_ui.stdout}"
@@ -211,6 +213,8 @@ def test_golden_order_full_e2e_pipeline(tmp_path):
         shell=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         cwd=str(PROJECT_ROOT)
     )
     assert res_api.returncode == 0, f"Playwright API Bug repro spec failed: {res_api.stderr}\nstdout: {res_api.stdout}"
@@ -224,6 +228,8 @@ def test_golden_order_full_e2e_pipeline(tmp_path):
         shell=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         cwd=str(PROJECT_ROOT)
     )
     assert res_guard.returncode == 0, f"Playwright Guard verification failed: {res_guard.stderr}\nstdout: {res_guard.stdout}"
