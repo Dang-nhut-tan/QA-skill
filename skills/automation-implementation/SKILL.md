@@ -1,6 +1,6 @@
 ---
 name: automation-implementation
-description: Enforces Gate 2 SHA-256 approval, reuses POMs via CodeGraph, and writes Quality-Gate-clean Playwright specs at Step 6.
+description: Enforces Gate 2 SHA-256 approval, reuses POMs via CodeGraph, and writes Quality-Gate-clean Playwright specs.
 ---
 
 # Skill: Automation Implementation (Step 6)

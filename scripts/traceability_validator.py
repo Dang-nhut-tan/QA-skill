@@ -273,7 +273,7 @@ def print_report(audit_result: Dict[str, Any], compact: bool = False):
         for d in audit_result["duplicate_groups"]:
             print(f"  - Pair {d['pair']}: {d['reason']}")
 
-def print_traceability_schema():
+def print_traceability_schema(compact: bool = False):
     sample = {
         "requirements": [
             {
@@ -293,7 +293,10 @@ def print_traceability_schema():
             }
         ]
     }
-    print(json.dumps(sample, indent=2, ensure_ascii=False))
+    if compact:
+        print(json.dumps(sample, separators=(",", ":"), ensure_ascii=False))
+    else:
+        print(json.dumps(sample, indent=2, ensure_ascii=False))
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
@@ -306,8 +309,10 @@ if __name__ == "__main__":
         print("  --json         Print full validation report in JSON format")
         sys.exit(0 if len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help") else 1)
         
+    is_compact = "--compact" in sys.argv or "-c" in sys.argv
+
     if sys.argv[1] in ("-s", "--schema"):
-        print_traceability_schema()
+        print_traceability_schema(compact=is_compact)
         sys.exit(0)
 
     p = Path(sys.argv[1])
@@ -320,8 +325,13 @@ if __name__ == "__main__":
         
     res = validate_traceability(payload)
     if "--json" in sys.argv:
-        print(json.dumps(res, indent=2, ensure_ascii=False))
+        if is_compact:
+            compact_res = dict(res)
+            if compact_res.get("valid"):
+                compact_res.pop("covered_requirements", None)
+            print(json.dumps(compact_res, separators=(",", ":"), ensure_ascii=False))
+        else:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
     else:
-        is_compact = "--compact" in sys.argv or "-c" in sys.argv
         print_report(res, compact=is_compact)
     sys.exit(0 if res["valid"] else 1)

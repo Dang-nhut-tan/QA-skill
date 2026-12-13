@@ -521,7 +521,7 @@ def build_template(output_path: Path):
     export_to_excel(sample_payload, output_path)
     print(f"[OK] Generated high-end polished Excel template at: {output_path}")
 
-def print_export_schema():
+def print_export_schema(compact: bool = False):
     sample = {
         "summary": {
             "module_name": "Đăng nhập",
@@ -559,7 +559,10 @@ def print_export_schema():
             }
         ]
     }
-    print(json.dumps(sample, indent=2, ensure_ascii=False))
+    if compact:
+        print(json.dumps(sample, separators=(",", ":"), ensure_ascii=False))
+    else:
+        print(json.dumps(sample, indent=2, ensure_ascii=False))
 
 if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help"):
@@ -573,7 +576,7 @@ if __name__ == "__main__":
         sys.exit(0)
 
     if len(sys.argv) >= 2 and sys.argv[1] in ("-s", "--schema"):
-        print_export_schema()
+        print_export_schema(compact="--compact" in sys.argv or "-c" in sys.argv)
         sys.exit(0)
 
     if len(sys.argv) == 2 and sys.argv[1] == "--template":

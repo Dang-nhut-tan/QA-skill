@@ -400,6 +400,7 @@ if __name__ == "__main__":
     parser.add_argument("--no-init", action="store_true", help="Do not auto-initialize if database is missing")
     parser.add_argument("--no-sync", action="store_true", help="Do not auto-sync if database is outdated")
     parser.add_argument("--json", action="store_true", help="Output raw JSON result")
+    parser.add_argument("--compact", "-c", action="store_true", help="Minify JSON output when --json is set")
 
     args = parser.parse_args()
     target_repo = resolve_source_root(args.repo)
@@ -407,7 +408,10 @@ if __name__ == "__main__":
     res = pf.run_preflight(auto_init=not args.no_init, auto_sync=not args.no_sync)
 
     if args.json:
-        print(json.dumps(res, indent=2, ensure_ascii=False))
+        if args.compact:
+            print(json.dumps(res, separators=(",", ":"), ensure_ascii=False))
+        else:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
     else:
         print(pf.format_report())
     sys.exit(0 if res["status"] in ("READY", "FALLBACK_AST_ONLY") else 1)

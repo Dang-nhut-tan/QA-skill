@@ -1,6 +1,6 @@
 ---
 name: codegraph-context-discovery
-description: Maps entry points, cycle-safe AST call trees, and Mermaid flowcharts into module-context.md via CodeGraph at Step 1.
+description: Maps entry points, cycle-safe AST call trees, and non-IT Mermaid flowcharts into module-context.md.
 ---
 
 # Skill: CodeGraph Context Discovery (Step 1)

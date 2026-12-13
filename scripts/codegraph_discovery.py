@@ -1171,6 +1171,21 @@ class MethodDiscoveryEngine:
         )
 
 
+def _compact_discovery_payload(res: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip duplicated progressive_context fields already in candidate (and implementation when full_source exists)."""
+    compact = dict(res)
+    prog = compact.get("progressive_context")
+    if isinstance(prog, dict):
+        p_copy = dict(prog)
+        if compact.get("candidate"):
+            for dup_key in ("name", "file", "lines", "signature", "kind", "is_exported"):
+                p_copy.pop(dup_key, None)
+        if "full_source" in p_copy:
+            p_copy.pop("implementation", None)
+        compact["progressive_context"] = p_copy
+    return compact
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="CodeGraph Method Discovery & Reuse Engine")
@@ -1179,6 +1194,7 @@ if __name__ == "__main__":
     parser.add_argument("--scope", help="Optional file or module scope hint")
     parser.add_argument("--level", type=int, default=2, choices=[1, 2, 3, 4, 5], help="Progressive context depth level (default: 2)")
     parser.add_argument("--json", action="store_true", help="Output raw JSON")
+    parser.add_argument("--compact", "-c", action="store_true", help="Deduplicate fields and minify JSON when --json is set")
     parser.add_argument("-o", "--output", help="Write full JSON to file and print compact summary")
 
     args = parser.parse_args()
@@ -1195,7 +1211,10 @@ if __name__ == "__main__":
         print(f"[DISCOVERY] Action: '{res['action']}' | Result: {res['classification']} | Source: {res.get('discovery_source', 'N/A')}")
         print(f"Saved full discovery context to: {out_p}")
     elif args.json:
-        print(json.dumps(res, indent=2, ensure_ascii=False))
+        if args.compact:
+            print(json.dumps(_compact_discovery_payload(res), separators=(",", ":"), ensure_ascii=False))
+        else:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
     else:
         print(f"=== METHOD DISCOVERY: '{res['action']}' ===")
         print(f"Classification : {res['classification']}")

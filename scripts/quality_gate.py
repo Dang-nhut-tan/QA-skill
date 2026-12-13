@@ -319,6 +319,27 @@ def run_quality_gate(
     return (exit_code, report)
 
 
+def _compact_json_report(report: Dict[str, Any]) -> Dict[str, Any]:
+    """Deduplicate per-violation remediation strings into a top-level rule map."""
+    remediations: Dict[str, str] = {}
+    compact_results: Dict[str, List[Dict[str, Any]]] = {}
+    for file_key, violations in report.get("results", {}).items():
+        file_items: List[Dict[str, Any]] = []
+        for v in violations:
+            item = dict(v)
+            rem = item.pop("remediation", None)
+            rule_id = str(item.get("rule_id") or "")
+            if rem and rule_id and rule_id not in remediations:
+                remediations[rule_id] = rem
+            file_items.append(item)
+        compact_results[file_key] = file_items
+    compact = dict(report)
+    compact["results"] = compact_results
+    if remediations:
+        compact["remediations"] = remediations
+    return compact
+
+
 def format_report_compact(report: Dict[str, Any]) -> None:
     """Prints a token-lean summary of Quality Gate results."""
     status = report["status"]
@@ -395,7 +416,8 @@ def main() -> int:
         targets.extend(get_git_files("staged", workspace_root=ws_root))
         if not targets:
             if args.json:
-                print(json.dumps({"status": "PASS", "total_files": 0, "block_count": 0, "warning_count": 0, "results": {}}))
+                empty_payload = {"status": "PASS", "total_files": 0, "block_count": 0, "warning_count": 0, "results": {}}
+                print(json.dumps(empty_payload, separators=(",", ":") if args.compact else None))
             else:
                 print("[SUCCESS] Quality Gate APPROVED: 0 staged files to audit.")
             return 0
@@ -403,7 +425,8 @@ def main() -> int:
         targets.extend(get_git_files("diff", workspace_root=ws_root))
         if not targets:
             if args.json:
-                print(json.dumps({"status": "PASS", "total_files": 0, "block_count": 0, "warning_count": 0, "results": {}}))
+                empty_payload = {"status": "PASS", "total_files": 0, "block_count": 0, "warning_count": 0, "results": {}}
+                print(json.dumps(empty_payload, separators=(",", ":") if args.compact else None))
             else:
                 print("[SUCCESS] Quality Gate APPROVED: 0 changed files to audit.")
             return 0
@@ -417,7 +440,9 @@ def main() -> int:
         workspace_root=ws_root,
     )
 
-    if args.json:
+    if args.json and args.compact:
+        print(json.dumps(_compact_json_report(report), separators=(",", ":"), ensure_ascii=False))
+    elif args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     elif args.compact:
         format_report_compact(report)

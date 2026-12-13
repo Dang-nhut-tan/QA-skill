@@ -360,11 +360,14 @@ def init_workspace(
     return cfg_path
 
 
-def _print_workspace_summary(target_dir: Path, as_json: bool = False) -> None:
+def _print_workspace_summary(target_dir: Path, as_json: bool = False, compact: bool = False) -> None:
     cfg = load_workspace_config(target_dir)
     cfg["source_root_exists"] = Path(cfg["source_root"]).is_dir()
     if as_json:
-        print(json.dumps(cfg, indent=2, ensure_ascii=False))
+        if compact:
+            print(json.dumps(cfg, separators=(",", ":"), ensure_ascii=False))
+        else:
+            print(json.dumps(cfg, indent=2, ensure_ascii=False))
     else:
         print(f"Config File       : {cfg['config_path'] or '(none — using defaults)'}")
         print(f"Dual-Root Active  : {cfg['is_dual_root']}")
@@ -393,6 +396,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_show = sub.add_parser("show", help="Print effective resolved workspace configuration")
     p_show.add_argument("--dir", default=".", help="Directory to resolve from (default: current directory)")
     p_show.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    p_show.add_argument("--compact", "-c", action="store_true", help="Minify JSON output when --json is set")
     return parser
 
 
@@ -418,7 +422,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         _print_workspace_summary(Path(args.dir), as_json=False)
         return 0
 
-    _print_workspace_summary(Path(args.dir), as_json=args.json)
+    _print_workspace_summary(Path(args.dir), as_json=args.json, compact=getattr(args, "compact", False))
     return 0
 
 

@@ -2,9 +2,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
 
-/**
- * Component Object: encapsulates the order input form and inline validation controls.
- */
 class OrderFormComponent {
   readonly itemNameInput: Locator;
   readonly quantityInput: Locator;
@@ -31,9 +28,6 @@ class OrderFormComponent {
   }
 }
 
-/**
- * Page Object: composes OrderFormComponent and order confirmation state.
- */
 class OrderPage {
   readonly form: OrderFormComponent;
   readonly calcShippingButton: Locator;
@@ -54,9 +48,6 @@ class OrderPage {
   }
 }
 
-/**
- * Senior DI Fixture: injects initialized OrderPage and checks zero unexpected errors.
- */
 const test = base.extend<{ orderPage: OrderPage }>({
   orderPage: async ({ page }, use) => {
     const orderPage = new OrderPage(page);

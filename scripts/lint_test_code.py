@@ -568,7 +568,7 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
     return violations
 
 
-def lint_path(target_path: Path) -> int:
+def lint_path(target_path: Path, compact: bool = False) -> int:
     """
     Lints a file or directory of source/test files.
     Returns:
@@ -592,6 +592,7 @@ def lint_path(target_path: Path) -> int:
     total_block = 0
     total_warn = 0
 
+    seen_remediations = set()
     for f in sorted(files):
         violations = lint_file(f)
         if violations:
@@ -601,31 +602,53 @@ def lint_path(target_path: Path) -> int:
             total_warn += len(warns)
 
             status_tag = "[FAIL]" if blocks else "[WARN]"
-            print(f"\n{status_tag} {f}:")
+            if not compact:
+                print(f"\n{status_tag} {f}:")
             for v in violations:
                 sev = getattr(v, "severity", "BLOCK")
                 rule_id = getattr(v, "rule_id", "")
                 rule_tag = f"{rule_id} ({v[1]})" if rule_id else v[1]
-                print(f"  Line {v[0]} [{sev}] [{rule_tag}]: {v[2]}")
+                if compact:
+                    print(f"  {f}:{v[0]} [{sev}] [{rule_id or v[1]}] {v[2]}")
+                else:
+                    print(f"  Line {v[0]} [{sev}] [{rule_tag}]: {v[2]}")
                 remediation = getattr(v, "remediation", "")
                 if remediation:
-                    print(f"    --> Fix: {remediation}")
+                    if compact:
+                        rem_key = rule_id or v[1]
+                        if rem_key not in seen_remediations:
+                            seen_remediations.add(rem_key)
+                            print(f"    --> Fix ({rem_key}): {remediation}")
+                    else:
+                        print(f"    --> Fix: {remediation}")
 
     if total_block == 0 and total_warn == 0:
-        print(f"[PASS] All {len(files)} file(s) meet Senior Dev testing standards (0 sleeps, 0 hardcoded secrets, verified traceability, safe promises).")
+        if compact:
+            print(f"[PASS] Lint clean: 0 BLOCK, 0 WARN ({len(files)} file(s))")
+        else:
+            print(f"[PASS] All {len(files)} file(s) meet Senior Dev testing standards (0 sleeps, 0 hardcoded secrets, verified traceability, safe promises).")
         return 0
     elif total_block == 0:
-        print(f"\n[PASS WITH ADVISORIES] {len(files)} file(s) clean of BLOCK violations ({total_warn} WARNING(s)).")
+        if compact:
+            print(f"[PASS] Lint clean: 0 BLOCK, {total_warn} WARN ({len(files)} file(s))")
+        else:
+            print(f"\n[PASS WITH ADVISORIES] {len(files)} file(s) clean of BLOCK violations ({total_warn} WARNING(s)).")
         return 0
     else:
-        print(f"\n[TOTAL] Found {total_block} BLOCK violation(s) and {total_warn} WARNING(s) across {len(files)} file(s).")
+        if compact:
+            print(f"[FAIL] Lint blocked: {total_block} BLOCK, {total_warn} WARN ({len(files)} file(s))")
+        else:
+            print(f"\n[TOTAL] Found {total_block} BLOCK violation(s) and {total_warn} WARNING(s) across {len(files)} file(s).")
         return 1
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python lint_test_code.py <file_or_dir_to_lint>")
+    raw_args = sys.argv[1:]
+    compact_flag = "--compact" in raw_args or "-c" in raw_args
+    pos_args = [a for a in raw_args if a not in ("--compact", "-c")]
+    if len(pos_args) < 1:
+        print("Usage: python lint_test_code.py <file_or_dir_to_lint> [--compact]")
         sys.exit(1)
 
-    target = Path(sys.argv[1])
-    sys.exit(lint_path(target))
+    target = Path(pos_args[0])
+    sys.exit(lint_path(target, compact=compact_flag))

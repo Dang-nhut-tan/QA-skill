@@ -101,7 +101,7 @@ def _discover_active_cards(workspace_dirs: List[Path]) -> Tuple[List[str], List[
             try:
                 mgr = WorkflowStateManager(str(ws), module_name=module_name)
                 mgr.state_file = sf
-                card = mgr.generate_resumption_card()
+                card = mgr.generate_resumption_card(state=data)
                 entries.append((_card_priority(card, current_state), sf.name, card, f"{label_mod}:{current_state}"))
             except (OSError, ValueError) as exc:
                 logger.debug("Failed to generate resumption card for %s: %s", sf, exc)
@@ -268,7 +268,7 @@ def _scan_snippet_violations(
         if str(r).strip()
     } - set(NON_DISABLEABLE_RULES)
 
-    reasons: List[str] = []
+    hits: List[Tuple[str, str, int]] = []
     in_block_comment = False
     for idx, raw_line in enumerate(content.splitlines(), start=1):
         scan_line, in_block_comment = _strip_comments_for_line(raw_line, in_block_comment)
@@ -276,7 +276,7 @@ def _scan_snippet_violations(
         if not stripped or stripped.startswith(("//", "/*", "*")):
             continue
         if "PW-001" not in disabled and SLEEP_PATTERN.search(scan_line):
-            reasons.append(f"Line {idx} [PW-001]: Arbitrary sleep or deprecated wait-for-networkidle is prohibited")
+            hits.append(("PW-001", "Arbitrary sleep or deprecated wait-for-networkidle is prohibited", idx))
         if "PW-002" not in disabled and _EXPECT_CALL_PATTERN.search(scan_line):
             if (
                 ASYNC_WEB_MATCHER_PATTERN.search(scan_line)
@@ -293,33 +293,36 @@ def _scan_snippet_violations(
                         or prefix.startswith("return")
                         or "await " in prefix
                     ):
-                        reasons.append(
-                            f"Line {idx} [PW-002]: Missing 'await' before async Playwright assertion"
-                        )
+                        hits.append(("PW-002", "Missing 'await' before async Playwright assertion", idx))
         elif "PW-002" not in disabled and ASYNC_PAGE_ACTION_PATTERN.search(scan_line):
             if not any(kw in scan_line for kw in ["await ", "return ", "Promise.all", "Promise.race", "void "]):
                 if not (stripped.startswith("const ") or stripped.startswith("let ") or stripped.startswith("var ")):
-                    reasons.append(
-                        f"Line {idx} [PW-002]: Missing 'await' before async Playwright operation"
-                    )
+                    hits.append(("PW-002", "Missing 'await' before async Playwright operation", idx))
         if "PW-004" not in disabled and FOCUSED_TEST_PATTERN.search(scan_line):
-            reasons.append(f"Line {idx} [PW-004]: Focused test (.only) is prohibited")
+            hits.append(("PW-004", "Focused test (.only) is prohibited", idx))
         if SECRET_PATTERN.search(scan_line) and not ENV_VAR_PATTERN.search(scan_line):
-            reasons.append(f"Line {idx} [SEC-001]: Hardcoded secret or token literal detected")
-        if len(reasons) >= 5:
+            hits.append(("SEC-001", "Hardcoded secret or token literal detected", idx))
+        if len(hits) >= 5:
             break
 
-    if len(reasons) < 5 and qg.get("no_comments") and "PW-006" not in disabled:
+    if len(hits) < 5 and qg.get("no_comments") and "PW-006" not in disabled:
         suffixes = tuple(str(s).lower() for s in qg.get("comment_check_suffixes", ()))
         norm_target = target_path.replace("\\", "/").strip().lower()
         if suffixes and norm_target.endswith(suffixes):
             allow_directives = bool(qg.get("allow_comment_directives", True))
             for comment_line, _ in find_js_ts_comment_lines(content, allow_directives=allow_directives):
-                reasons.append(f"Line {comment_line} [PW-006]: Comments are prohibited by qa-workspace.json (no_comments=true)")
-                if len(reasons) >= 5:
+                hits.append(("PW-006", "Comments are prohibited by qa-workspace.json (no_comments=true)", comment_line))
+                if len(hits) >= 5:
                     break
 
-    return reasons
+    grouped: Dict[Tuple[str, str], List[int]] = {}
+    for rule_id, msg, line_no in hits:
+        grouped.setdefault((rule_id, msg), []).append(line_no)
+
+    return [
+        f"[{rule_id}] {msg} ({', '.join(f'L{n}' for n in line_nums)})"
+        for (rule_id, msg), line_nums in grouped.items()
+    ]
 
 
 def handle_pre_tool_guard(payload: Dict[str, Any]) -> Dict[str, Any]:

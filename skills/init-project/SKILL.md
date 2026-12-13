@@ -1,6 +1,6 @@
 ---
 name: init-project
-description: Bootstraps a separated dual-root QA repo (--source, --dir, git init, AGENTS.md, PW-006) via qa-agent workspace init.
+description: Bootstraps a separated dual-root QA repo (--source, --dir, git init, AGENTS.md, PW-006).
 ---
 
 # Skill: Init Project (Separated Dual-Root QA Repository Setup)

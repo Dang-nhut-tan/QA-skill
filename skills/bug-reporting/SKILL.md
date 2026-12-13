@@ -1,6 +1,6 @@
 ---
 name: bug-reporting
-description: Drafts sanitized GitHub Issue & tracker-ready Markdown bug reports from <module>-gaps.md, evidence, or ad-hoc tester notes.
+description: Drafts sanitized GitHub Issue & tracker-ready bug reports from <module>-gaps.md, evidence, or tester notes.
 ---
 
 # Skill: Viết Phiếu Báo Lỗi (Bug Reporting & GitHub Issue)

@@ -1,6 +1,6 @@
 ---
 name: module-intake
-description: Intakes QA requests, runs CodeGraph preflight, checks env without storing secrets, and caches benchmark flows at Step 0.
+description: Intakes QA requests, runs CodeGraph preflight, checks env without secrets, and caches benchmark flows.
 ---
 
 # Skill: Module Intake (Step 0)

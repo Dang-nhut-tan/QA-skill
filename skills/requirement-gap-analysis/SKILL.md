@@ -1,12 +1,12 @@
 ---
 name: requirement-gap-analysis
-description: Audits code AST against specs and benchmarks for UX/technical risks, compiling numbered <module>-gaps.md at Step 2.
+description: Audits code AST against specs and benchmarks for UX/technical risks into numbered <module>-gaps.md.
 ---
 
 # Skill: Requirement Gap Analysis (Step 2)
 
 ## 1. Purpose, Triggers & Inputs
-* **Purpose:** Audit CodeGraph AST against specifications and benchmarks, assess dual-dimension impact (UX + technical risk), compile the numbered gap catalogue (`<module>-gaps.md`), and hand over suspected gaps to **Step 3 (`gap-reproduction`)** for live verification and annotated visual/API proof.
+* **Purpose:** Audit CodeGraph AST against specifications and benchmarks, assess dual-dimension impact (UX + technical risk), compile the numbered gap catalogue (`<module>-gaps.md`), and hand over suspected gaps to **Step 3 (`playwright-investigation` / `api-investigation`)** for live verification and annotated visual/API proof.
 * **Triggers:** Entering `GAP_ANALYSIS` after Step 1, or direct request to audit requirement gaps.
 * **Inputs:** `module-context.md` (Step 1), `industry-benchmark-flows.md` / `system-architecture-flows.md` (Step 0), specs (if any), `.qa-state*.json`.
 
@@ -27,4 +27,4 @@ description: Audits code AST against specs and benchmarks for UX/technical risks
 1. **Compile `<module>-gaps.md`** (template: `qa-agent path references/requirement-gaps-template.md`) using numbered cards (`### 1. GAP-001`, `### 2. GAP-002`...) with: ID/Title, Category, Flow, Severity (`Critical`/`Major`/`Minor`), AST file+lines, UX Impact, Future Technical Risk, and neutral BA/PO options.
 2. **Transition & Handover:**
    * Run `qa-agent state transition RUNTIME_INVESTIGATION "Gap analysis completed; handing over to Step 3 live verification."`
-   * Hand `<module>-gaps.md` to **Step 3A (`playwright-investigation`)** for UI gaps (2–3 red-annotated `evidence/` screenshots embedded directly in `<module>-gaps.md`) and **Step 3B (`api-investigation`)** for backend/API proof, adhering to `gap-reproduction` (`qa-agent verify-images <module>-gaps.md`, zero sleeps, zero `--headed`/`--debug`, zero separate bug report).
+   * Hand `<module>-gaps.md` to **Step 3A (`playwright-investigation`)** for UI gaps (2–3 red-annotated `evidence/` screenshots embedded directly in `<module>-gaps.md`) and **Step 3B (`api-investigation`)** for backend/API proof (`qa-agent verify-images <module>-gaps.md`, zero sleeps, zero `--headed`/`--debug`, zero separate bug report).

@@ -333,10 +333,30 @@ def _format_target_skills(entry: Dict[str, Any]) -> str:
         return ", ".join(str(s) for s in raw_skills)
     return str(entry.get("target_skill", "general"))
 
-def list_learnings(as_json: bool = False, project_root: Optional[str] = None) -> None:
+def _compact_learning_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
+    skills = entry.get("target_skills")
+    if not isinstance(skills, list) or not skills:
+        ts = entry.get("target_skill")
+        skills = [ts] if ts else []
+    return {
+        "id": entry.get("id"),
+        "title": entry.get("title"),
+        "solution": entry.get("solution"),
+        "skills": skills,
+    }
+
+
+def list_learnings(as_json: bool = False, compact: bool = False, project_root: Optional[str] = None) -> None:
     primary_file, data, loaded_files = _load_merged_learnings(project_root)
     if as_json:
-        print(json.dumps(data, indent=2, ensure_ascii=False))
+        if compact:
+            compact_data = {
+                "proposals": [_compact_learning_entry(p) for p in data.get("proposals", [])],
+                "applied": [_compact_learning_entry(a) for a in data.get("applied", [])],
+            }
+            print(json.dumps(compact_data, separators=(",", ":"), ensure_ascii=False))
+        else:
+            print(json.dumps(data, indent=2, ensure_ascii=False))
         return
 
     props = data.get("proposals", [])
@@ -361,7 +381,8 @@ if __name__ == "__main__":
     parser.add_argument("--limit", dest="limit", type=int, default=3, help="Max results for query action")
     parser.add_argument("args", nargs="*", help="Arguments for the selected action")
     parser.add_argument("--project-root", dest="project_root", default=None, help="Explicit target project root path")
-    parser.add_argument("--json", action="store_true", help="Output in JSON format (for list action)")
+    parser.add_argument("--json", action="store_true", help="Output in JSON format (for list/query actions)")
+    parser.add_argument("--compact", "-c", action="store_true", help="Project concise fields & minify JSON output")
     
     parsed = parser.parse_args()
     
@@ -384,11 +405,14 @@ if __name__ == "__main__":
         p = reject_learning(parsed.args[0], reason=reason, project_root=parsed.project_root)
         print(f"[SUCCESS] Rejected {p['id']}")
     elif parsed.action == "list":
-        list_learnings(as_json=parsed.json, project_root=parsed.project_root)
+        list_learnings(as_json=parsed.json, compact=parsed.compact, project_root=parsed.project_root)
     elif parsed.action == "query":
         res = query_learnings(module_name=parsed.module, target_skill=parsed.skill, limit=parsed.limit, project_root=parsed.project_root)
         if parsed.json:
-            print(json.dumps(res, indent=2, ensure_ascii=False))
+            if parsed.compact:
+                print(json.dumps([_compact_learning_entry(r) for r in res], separators=(",", ":"), ensure_ascii=False))
+            else:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
             print(f"[RELEVANT LEARNINGS for module '{parsed.module or 'All'}']: {len(res)} items")
             for r in res:

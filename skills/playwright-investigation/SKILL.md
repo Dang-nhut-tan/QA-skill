@@ -1,17 +1,17 @@
 ---
 name: playwright-investigation
-description: Verifies UI gaps via Playwright CLI/MCP, captures DevTools logs and 2-3 annotated screenshots in <module>-gaps.md at Step 3A.
+description: Verifies UI gaps via Playwright CLI/MCP, capturing DevTools logs and 2-3 annotated screenshots in <module>-gaps.md.
 ---
 
 # Skill: Playwright Live UI Verification & Visual Proof (Step 3A)
 
 ## 1. Purpose, Hybrid Engine & Triggers
 * **Purpose:** Verify Step 2 UI gaps (`GAP-xxx`) live and embed **2–3 red-annotated step-by-step screenshots** (`evidence/`) plus DevTools diagnostics **directly inside `<module-name>-gaps.md`**. Do **NOT** create a separate bug report file, Step 3 repro `.spec.ts` files, or `--headed`/`--debug` commands (official automation specs are authored at Step 6 after Human Gate 2).
-* **Hybrid Engine:**
+* **Hybrid Architecture:**
   * **Primary Engine (White-Box / Grey-Box): Playwright CLI Execution** — Live probing and screenshot capture via `npx playwright cli` or an ephemeral Playwright script (deleted right after capture).
   * **Secondary / Fallback Engine (Black-Box / Obfuscated DOM): Playwright MCP Interactive Tools** — Fallback (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_evaluate`, `browser_take_screenshot`, `browser_console_messages`, `browser_network_requests`) when CLI is unavailable or DOM selectors are obfuscated.
 * **Trigger:** `GAP_ANALYSIS` → `RUNTIME_INVESTIGATION` (never bypass Step 3 directly to `TESTCASE_GENERATION`).
-* **Self-Contained Runtime Rules:** Zero-Sleep (`waitForTimeout` / `networkidle` prohibited; wait on `expect(locator).toBeVisible()`, `waitForResponse`, or `waitForURL`). Allowlist `local`/`test`/`staging` only (HALT on Production); prefix mutating test data `[QA-TEST]`, clean up after probing, and mask credentials.
+* **Self-Contained Runtime Rules:** Zero-Sleep (`waitForTimeout` / `networkidle` prohibited; wait on `expect(locator).toBeVisible()`, `waitForResponse`, `waitForURL`, or `page.waitForRequest(req => req.url().includes('/api/'), { timeout: 1500 }).then(() => true).catch(() => false)` to prove a silent drop). Allowlist `local`/`test`/`staging` only (HALT on Production); prefix mutating test data `[QA-TEST]`, clean up after probing, and mask credentials.
 
 ## 2. Inputs
 * Target URL + credentials from `.env.local` (never persisted in `.qa-state*.json`), `module-context.md` (Step 1), `<module-name>-gaps.md` (Step 2).
@@ -24,7 +24,7 @@ description: Verifies UI gaps via Playwright CLI/MCP, captures DevTools logs and
    * **Network (`browser_network_requests` / `page.on('response')`):** Keep only HTTP `>= 400`, aborts, timeouts, or CORS failures; discard `2xx/3xx` static assets; redact auth headers/tokens (or `[CLEAN - All Network Requests 2xx/3xx]`).
    * **Silent Failure:** Static/unresponsive UI + console error or `500` → flag **CRITICAL SILENT FAILURE**.
    * **Bounded Output:** Save sanitized diagnostics to `<module-name>-network-diagnostics.json` via `scripts/playwright_diagnostics.py` (`filter_diagnostics`, `save_diagnostic_artifact`, `format_chat_diagnostics_summary`).
-4. **Negative Testing & Security Guard Verification (Anti-Fabrication & Guard Rollback):**
+4. **Negative Testing & Security Guard Verification (Anti-Fabrication, Anti-False-Alarm & Guard Rollback):**
    * Never invert assertions or fabricate bugs when the app behaves safely.
    * When restricted actions are properly blocked (`disabled` button / warning banner) → record `[PASS - GUARD ACTIVE: Security guard functioning correctly]`, move the item out of `GAP-xxx` into `## 2. Verified Security Guards (GUARD-xxx, PASS)`, and delete any temporary probe script.
 5. **Capture & Embed 2–3 Annotated Screenshots (`evidence/`):**

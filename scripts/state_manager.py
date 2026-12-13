@@ -882,8 +882,9 @@ class WorkflowStateManager:
         self.save(state)
         return state
 
-    def validate_integrity(self) -> Dict[str, Any]:
-        state = self.load()
+    def validate_integrity(self, state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if state is None:
+            state = self.load()
         if not state:
             return {"valid": False, "reason": "No state file found"}
 
@@ -939,18 +940,24 @@ class WorkflowStateManager:
             "resumable": True
         }
 
-    def generate_resumption_card(self, integrity_res: Optional[Dict[str, Any]] = None) -> str:
+    def generate_resumption_card(
+        self,
+        integrity_res: Optional[Dict[str, Any]] = None,
+        state: Optional[Dict[str, Any]] = None,
+    ) -> str:
         """
         Generates a concise 7-line Atomic Resumption Card.
         Avoids dumping raw state, history, tokens, or credentials.
         """
+        if state is None:
+            state = self.load()
         if integrity_res is None:
-            integrity_res = self.validate_integrity()
+            integrity_res = self.validate_integrity(state=state)
 
         is_valid = bool(integrity_res.get("valid", False))
         valid_str = "yes" if is_valid else "no"
 
-        state = self.load() or {}
+        state = state or {}
         module_name = state.get("module_name") or self.module_name or "unknown"
         mode = state.get("execution_mode") or "standard"
         current_state = integrity_res.get("current_state") or state.get("current_state") or "unknown"

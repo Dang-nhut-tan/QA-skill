@@ -290,6 +290,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--baseline", help="Optional path to baseline eval JSON for A/B comparison")
     parser.add_argument("--compare", nargs=2, metavar=("RESULT_A", "RESULT_B"), help="Compare two saved eval JSON files")
     parser.add_argument("--json", action="store_true", help="Output raw JSON score payload")
+    parser.add_argument("--compact", "-c", action="store_true", help="Minify JSON output and suppress full stdout when -o is used")
     parser.add_argument("-o", "--output", help="Write Markdown or JSON report to file")
     return parser
 
@@ -301,9 +302,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.compare:
         res_a = json.loads(Path(args.compare[0]).read_text(encoding="utf-8"))
         res_b = json.loads(Path(args.compare[1]).read_text(encoding="utf-8"))
-        rendered = json.dumps({"baseline": res_a, "candidate": res_b}, indent=2, ensure_ascii=False) if args.json else render_markdown_report(res_b, baseline=res_a)
+        if args.json:
+            dump_kw = {"separators": (",", ":")} if args.compact else {"indent": 2}
+            rendered = json.dumps({"baseline": res_a, "candidate": res_b}, ensure_ascii=False, **dump_kw)
+        else:
+            rendered = render_markdown_report(res_b, baseline=res_a)
         if args.output:
             Path(args.output).write_text(rendered, encoding="utf-8")
+            if args.compact:
+                print(f"[SAVED] Eval report written to: {args.output}")
+                return 0
         print(rendered)
         return 0
 
@@ -319,9 +327,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         telemetry_path=Path(args.telemetry) if args.telemetry else None,
     )
 
-    rendered = json.dumps(result, indent=2, ensure_ascii=False) if args.json else render_markdown_report(result, baseline=baseline_data)
+    if args.json:
+        dump_kw = {"separators": (",", ":")} if args.compact else {"indent": 2}
+        rendered = json.dumps(result, ensure_ascii=False, **dump_kw)
+    else:
+        rendered = render_markdown_report(result, baseline=baseline_data)
     if args.output:
         Path(args.output).write_text(rendered, encoding="utf-8")
+        if args.compact:
+            print(f"[SAVED] Eval report written to: {args.output}")
+            return 0
     print(rendered)
     return 0
 

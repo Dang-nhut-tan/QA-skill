@@ -276,7 +276,7 @@ def test_learn_manager_target_skills_list_and_default_general_module(tmp_path, m
                         "issue": "Missing module key",
                         "root_cause": "Legacy entry",
                         "solution": "Treat missing module as general",
-                        "target_skills": ["automation-implementation", "gap-reproduction"],
+                        "target_skills": ["automation-implementation", "playwright-investigation"],
                         "status": "APPLIED",
                         "active": True,
                     }

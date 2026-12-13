@@ -1,6 +1,6 @@
 ---
 name: testcase-design
-description: Designs coverage-first ISTQB test cases (EP, BVA, State, Decision Table) in business Vietnamese with 100% traceability; use at Step 4.
+description: Designs coverage-first ISTQB test cases (EP, BVA, State, Decision Table) in business Vietnamese with 100% traceability.
 ---
 
 # Skill: Coverage-First & Risk-Tiered Test Case Design (Step 4)

@@ -146,6 +146,11 @@ def parse_approved_workbook(excel_path: Path) -> Dict[str, Any]:
         "skipped_testcases": skipped_cases
     }
 
+def _compact_case(tc: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a compact copy omitting row_number and empty string fields."""
+    return {k: v for k, v in tc.items() if k != "row_number" and v != ""}
+
+
 def print_summary(res: Dict[str, Any]):
     print(f"[OK] Ingested: {Path(res['excel_path']).name}")
     print(f"Total: {res['total_cases']} | Ready: {res['automation_ready_count']} | Skipped: {res['skipped_count']}")
@@ -184,6 +189,7 @@ if __name__ == "__main__":
     parser.add_argument("--ready-only", action="store_true", help="Output only automation-ready test cases")
     parser.add_argument("--id", dest="tc_id", help="Extract a single test case by ID")
     parser.add_argument("--json", action="store_true", help="Output raw JSON to stdout")
+    parser.add_argument("--compact", "-c", action="store_true", help="Minify JSON and omit empty/row fields")
 
     args = parser.parse_args()
 
@@ -233,18 +239,30 @@ if __name__ == "__main__":
 
     # 4. If ready-only requested to stdout
     if args.ready_only:
+        cases = [_compact_case(tc) for tc in res["ready_testcases"]] if args.compact else res["ready_testcases"]
         payload = {
             "success": True,
             "total_ready": len(res["ready_testcases"]),
-            "ready_testcases": res["ready_testcases"]
+            "ready_testcases": cases,
         }
-        print(json.dumps(payload, indent=2 if args.json else None, ensure_ascii=False))
+        if args.compact:
+            print(json.dumps(payload, separators=(",", ":"), ensure_ascii=False))
+        else:
+            print(json.dumps(payload, indent=2 if args.json else None, ensure_ascii=False))
         sys.exit(0)
 
     # 5. If raw JSON requested
     if args.json:
-        print(json.dumps(res, indent=2, ensure_ascii=False))
+        if args.compact:
+            compact_res = {
+                **res,
+                "ready_testcases": [_compact_case(tc) for tc in res["ready_testcases"]],
+                "skipped_testcases": [_compact_case(tc) for tc in res["skipped_testcases"]],
+            }
+            print(json.dumps(compact_res, separators=(",", ":"), ensure_ascii=False))
+        else:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
         sys.exit(0)
 
-    # 6. Default / --summary: Print high-signal token-optimized summary
-    print_summary(res)
+    # 6. Default / --summary: Print bounded executive summary (<= 10 lines)
+    print_ready_summary(res, max_items=5)

@@ -33,7 +33,7 @@
       "root_cause": "Skipping empirical verification or embedding broken image paths.",
       "solution": "Run live UI/API probes before marking any gap CONFIRMED, embed 2-3 red-annotated evidence/ screenshots directly in <module>-gaps.md, and verify with qa-agent verify-images.",
       "target_skill": "playwright-investigation",
-      "target_skills": ["playwright-investigation", "gap-reproduction"],
+      "target_skills": ["playwright-investigation"],
       "status": "APPLIED",
       "active": true
     },
