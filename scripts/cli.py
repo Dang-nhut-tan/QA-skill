@@ -49,7 +49,7 @@ def _print_help() -> None:
     lines.append(f"  {'path':<18} -> print plugin root or resolve asset path")
     lines.append("")
     lines.append("Example: qa-agent state validate")
-    lines.append("Example: qa-agent quality-gate tests/repro/order-gap-001.spec.ts")
+    lines.append("Example: qa-agent quality-gate tests/specs/order.spec.ts")
     lines.append("Example: qa-agent path rules/AGENTS.md")
     print("\n".join(lines))
 

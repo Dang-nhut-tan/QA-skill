@@ -2,7 +2,7 @@
 ## Module: [Module Name]
 
 > **Generated:** [YYYY-MM-DD HH:MM:SS] | **Status:** `RUNTIME_INVESTIGATION` *(or `WAITING_FOR_REQUIREMENT_CLARIFICATION` if blocking spec ambiguity)*  
-> **Tools:** CodeGraph AST & Playwright Hybrid (`npx playwright cli` Primary + MCP Fallback) | **Spec:** [Doc or Direct AST Audit]  
+> **Tools:** CodeGraph AST & Playwright Hybrid (`npx playwright test` Primary + MCP Fallback) | **Spec:** [Doc or Direct AST Audit]  
 > **Visual Evidence:** [`evidence/`](./evidence/) *(2–3 red-annotated screenshots embedded below; verified via `qa-agent verify-images <module>-gaps.md` / `verify_and_embed_images.py`)*
 
 ## 1. EXECUTIVE SUMMARY
@@ -40,7 +40,7 @@
 * **Category:** [Requirement Ambiguity / Confirmed Defect / Cross-System Inconsistency / Industry Benchmark Discrepancy & Domain Blindspot] | **Flow:** [Flow] | **Severity:** [Critical / Major / Minor]
 
 #### 1. Technical Evidence & Spec Discrepancy
-* **Code:** [`path/to/file.ts#L45-L60`](file:///path/to/file.ts#L45-L60) | **Observed:** [Logic summary] | **Spec:** [Citation or Unspecified]
+* **Code:** `path/to/file.ts#L45-L60` | **Observed:** [Logic summary] | **Spec:** [Citation or Unspecified]
 
 #### 2. UX Impact & Future Technical Risk
 * **UX Impact:** [Operational friction, behavioral traps, trust degradation]

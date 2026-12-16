@@ -281,6 +281,82 @@ def lint_python_ast(content: str, file_path: Path) -> List[LintViolation]:
     return violations
 
 
+def _strip_line_comments(raw_line: str, in_block_comment: bool, is_python: bool = False) -> Tuple[str, bool]:
+    """Strip unquoted comments (/* */, //, or Python #) while tracking multi-line block comments."""
+    out: List[str] = []
+    i = 0
+    length = len(raw_line)
+    in_quote: Optional[str] = None
+
+    while i < length:
+        if in_block_comment:
+            end_idx = raw_line.find("*/", i)
+            if end_idx == -1:
+                return "".join(out), True
+            in_block_comment = False
+            i = end_idx + 2
+            continue
+
+        ch = raw_line[i]
+        if in_quote is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < length:
+                out.append(raw_line[i + 1])
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+
+        if ch in ("'", '"', "`"):
+            in_quote = ch
+            out.append(ch)
+            i += 1
+            continue
+
+        if is_python and ch == "#":
+            break
+
+        if not is_python and ch == "/" and i + 1 < length:
+            nxt = raw_line[i + 1]
+            if nxt == "*":
+                in_block_comment = True
+                i += 2
+                continue
+            if nxt == "/":
+                break
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out), in_block_comment
+
+
+def _count_net_braces(scan_line: str) -> int:
+    """Count net { minus } outside string literals on a comment-stripped line."""
+    delta = 0
+    i = 0
+    n = len(scan_line)
+    in_quote: Optional[str] = None
+    while i < n:
+        ch = scan_line[i]
+        if in_quote is not None:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+        elif ch in ("'", '"', "`"):
+            in_quote = ch
+        elif ch == "{":
+            delta += 1
+        elif ch == "}":
+            delta -= 1
+        i += 1
+    return delta
+
+
 def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None) -> List[LintViolation]:
     """
     Lints a single source or test file.
@@ -306,20 +382,27 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
     lines = content.splitlines()
     has_test_block = False
     has_test_id = False
-    has_describe_id = False
     untraced_test_lines: List[Tuple[int, str]] = []
-    has_assertion = bool(ASSERTION_PATTERN.search(content))
     is_js_ts = file_path.suffix in [".js", ".mjs", ".ts", ".tsx"]
     is_python = file_path.suffix == ".py"
 
-    for idx, line in enumerate(lines, start=1):
-        stripped = line.strip()
-        # Skip comment lines
-        if stripped.startswith("//") or stripped.startswith("#") or stripped.startswith("/*") or stripped.startswith("*"):
+    cleaned_lines: List[str] = []
+    in_block_comment = False
+    for raw_line in lines:
+        cleaned, in_block_comment = _strip_line_comments(raw_line, in_block_comment, is_python=is_python)
+        cleaned_lines.append(cleaned)
+
+    has_assertion = bool(ASSERTION_PATTERN.search("\n".join(cleaned_lines)))
+    brace_depth = 0
+    describe_id_stack: List[Tuple[int, bool]] = []
+
+    for idx, scan_line in enumerate(cleaned_lines, start=1):
+        stripped = scan_line.strip()
+        if not stripped:
             continue
 
         # Rule PW-001: Zero Arbitrary Sleeps & Deprecated networkidle
-        if SLEEP_PATTERN.search(line):
+        if SLEEP_PATTERN.search(scan_line):
             violations.append(LintViolation(
                 idx,
                 "ZERO_SLEEP_VIOLATION",
@@ -330,8 +413,8 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
             ))
 
         # Rule SEC-001: Zero Hardcoded Secrets
-        secret_match = SECRET_PATTERN.search(line)
-        if secret_match and not ENV_VAR_PATTERN.search(line):
+        secret_match = SECRET_PATTERN.search(scan_line)
+        if secret_match and not ENV_VAR_PATTERN.search(scan_line):
             val = secret_match.group(0)
             if not any(safe in val.lower() for safe in ["process.env", "dummy", "placeholder", "xxx", "redacted", "test_id"]):
                 violations.append(LintViolation(
@@ -345,10 +428,17 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
 
         # Rule PW-002: Zero Floating Promises (JS/TS)
         if is_js_ts:
-            # 1. Missing await before async assertions (including expect.soft / expect.poll)
-            if re.search(r'\bexpect(?:\s*\.\s*(?:soft|poll))?\s*\(', line):
-                if ASYNC_WEB_MATCHER_PATTERN.search(line) or "locator(" in line or "getBy" in line or "expect.poll" in line:
-                    match = re.search(r'(?P<prefix>.*?)\bexpect(?:\s*\.\s*(?:soft|poll))?\s*\(', line)
+            # 1. Missing await before async assertions (including expect.soft / expect.poll and multiline expect)
+            if re.search(r'\bexpect(?:\s*\.\s*(?:soft|poll))?\s*\(', scan_line):
+                stmt_parts = [scan_line]
+                if not scan_line.rstrip().endswith(";"):
+                    for nxt_line in cleaned_lines[idx : min(len(cleaned_lines), idx + 3)]:
+                        stmt_parts.append(nxt_line)
+                        if ";" in nxt_line:
+                            break
+                window_stmt = " ".join(stmt_parts)
+                if ASYNC_WEB_MATCHER_PATTERN.search(window_stmt) or "locator(" in window_stmt or "getBy" in window_stmt or "expect.poll" in window_stmt:
+                    match = re.search(r'(?P<prefix>.*?)\bexpect(?:\s*\.\s*(?:soft|poll))?\s*\(', scan_line)
                     if match:
                         prefix = match.group("prefix").strip()
                         if not (prefix.endswith("await") or prefix.endswith("return") or prefix.startswith("return") or "await " in prefix):
@@ -361,11 +451,21 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
                                 remediation="Add 'await' before expect: 'await expect(...)'."
                             ))
             # 2. Missing await before async Playwright page/locator actions
-            elif ASYNC_PAGE_ACTION_PATTERN.search(line):
-                # Check if statement is awaited or returned or inside Promise.all
-                if not any(kw in line for kw in ["await ", "return ", "Promise.all", "Promise.race", "void "]):
-                    # Make sure it's not a comment or callback parameter declaration
-                    if not (stripped.startswith("const ") or stripped.startswith("let ") or stripped.startswith("var ")):
+            elif ASYNC_PAGE_ACTION_PATTERN.search(scan_line):
+                if not any(kw in scan_line for kw in ["await ", "return ", "Promise.all", "Promise.race", "void "]):
+                    is_consumed_promise = False
+                    if stripped.startswith(("const ", "let ", "var ")):
+                        var_match = re.match(r"^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=", stripped)
+                        if var_match:
+                            var_name = var_match.group(1)
+                            tail_src = "\n".join(cleaned_lines[idx:])
+                            consumed_re = re.compile(
+                                rf"\bawait\s+{re.escape(var_name)}\b"
+                                rf"|\bPromise\s*\.\s*(?:all|allSettled|race)\b[^;\n]*\b{re.escape(var_name)}\b"
+                                rf"|\breturn\s+{re.escape(var_name)}\b"
+                            )
+                            is_consumed_promise = bool(consumed_re.search(tail_src))
+                    if not is_consumed_promise:
                         violations.append(LintViolation(
                             idx,
                             "FLOATING_PROMISE_VIOLATION",
@@ -376,7 +476,7 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
                         ))
 
             # Rule PW-005 extension: warn on { force: true } and deprecated page.waitForSelector
-            if FORCE_CLICK_OR_WAIT_SELECTOR_PATTERN.search(line):
+            if FORCE_CLICK_OR_WAIT_SELECTOR_PATTERN.search(scan_line):
                 violations.append(LintViolation(
                     idx,
                     "FRAGILE_LOCATOR_WARNING",
@@ -388,7 +488,7 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
 
         # Rule PW-004: No Focused Tests
         if is_js_ts:
-            if FOCUSED_TEST_PATTERN.search(line):
+            if FOCUSED_TEST_PATTERN.search(scan_line):
                 violations.append(LintViolation(
                     idx,
                     "FOCUSED_TEST_VIOLATION",
@@ -397,7 +497,7 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
                     rule_id="PW-004",
                     remediation="Remove .only() focus before handover."
                 ))
-            elif UNGROUNDED_SKIP_PATTERN.search(line):
+            elif UNGROUNDED_SKIP_PATTERN.search(scan_line):
                 violations.append(LintViolation(
                     idx,
                     "FOCUSED_TEST_VIOLATION",
@@ -409,7 +509,7 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
 
         # Rule PW-005: Locator Quality (WARNING)
         if is_js_ts:
-            if ABSOLUTE_XPATH_PATTERN.search(line):
+            if ABSOLUTE_XPATH_PATTERN.search(scan_line):
                 violations.append(LintViolation(
                     idx,
                     "LOCATOR_QUALITY_WARNING",
@@ -418,7 +518,7 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
                     rule_id="PW-005",
                     remediation="Use user-facing locators: page.getByRole(), page.getByText(), page.getByLabel(), or data-testid."
                 ))
-            elif DEEP_DOM_PATTERN.search(line):
+            elif DEEP_DOM_PATTERN.search(scan_line):
                 violations.append(LintViolation(
                     idx,
                     "LOCATOR_QUALITY_WARNING",
@@ -427,7 +527,7 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
                     rule_id="PW-005",
                     remediation="Use semantic user-facing locators or scoped data-testid."
                 ))
-            elif UNGROUNDED_NTH_PATTERN.search(line):
+            elif UNGROUNDED_NTH_PATTERN.search(scan_line):
                 violations.append(LintViolation(
                     idx,
                     "LOCATOR_QUALITY_WARNING",
@@ -438,7 +538,7 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
                 ))
 
         # Rule 6 (C3): Broken Attribute Selector Syntax
-        if BROKEN_ATTR_SELECTOR_PATTERN.search(line):
+        if BROKEN_ATTR_SELECTOR_PATTERN.search(scan_line):
             violations.append(LintViolation(
                 idx,
                 "SELECTOR_SYNTAX_VIOLATION",
@@ -449,8 +549,8 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
             ))
 
         # Rule 7 (C2): Collision-Prone Static Identifiers
-        if STATIC_WORKER_PATTERN.search(line) and not DYNAMIC_DATA_PATTERN.search(line):
-            if not any(safe in line.lower() for safe in ["process.env", "dummy", "placeholder", "mock", "test_id"]):
+        if STATIC_WORKER_PATTERN.search(scan_line) and not DYNAMIC_DATA_PATTERN.search(scan_line):
+            if not any(safe in scan_line.lower() for safe in ["process.env", "dummy", "placeholder", "mock", "test_id"]):
                 violations.append(LintViolation(
                     idx,
                     "COLLISION_DATA_VIOLATION",
@@ -461,7 +561,7 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
                 ))
 
         # Rule SEC-002: Unmasked Token or Credential Logging
-        if UNMASKED_LOG_PATTERN.search(line):
+        if UNMASKED_LOG_PATTERN.search(scan_line):
             violations.append(LintViolation(
                 idx,
                 "UNMASKED_CREDENTIAL_LOG_VIOLATION",
@@ -472,7 +572,7 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
             ))
 
         # Rule 9: Excessive Concurrency Burst
-        if CONCURRENCY_BURST_PATTERN.search(line):
+        if CONCURRENCY_BURST_PATTERN.search(scan_line):
             violations.append(LintViolation(
                 idx,
                 "EXCESSIVE_CONCURRENCY_VIOLATION",
@@ -482,16 +582,21 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
                 remediation="Limit concurrency burst batch size to <= 5 concurrent promises."
             ))
 
-        # Check for test blocks and per-test IDs (JS/TS only; also honor describe-level ID)
+        # Check for test blocks and per-test IDs (JS/TS only; scope describe-level ID by brace depth)
         if is_js_ts:
-            if re.search(r'\btest\s*\.\s*describe\s*\(', line) and TEST_ID_PATTERN.search(line):
-                has_describe_id = True
-            if re.search(r'(?<!\.)\btest\s*\(', line):
+            depth_before = brace_depth
+            if re.search(r'\btest\s*\.\s*describe\s*\(', scan_line):
+                describe_id_stack.append((depth_before, bool(TEST_ID_PATTERN.search(scan_line))))
+            if re.search(r'(?<!\.)\btest\s*\(', scan_line):
                 has_test_block = True
-                if TEST_ID_PATTERN.search(line) or has_describe_id:
+                has_describe_id = any(flag for _, flag in describe_id_stack)
+                if TEST_ID_PATTERN.search(scan_line) or has_describe_id:
                     has_test_id = True
                 else:
                     untraced_test_lines.append((idx, stripped))
+            brace_depth = max(0, brace_depth + _count_net_braces(scan_line))
+            while describe_id_stack and brace_depth <= describe_id_stack[-1][0]:
+                describe_id_stack.pop()
 
     # Rule ARCH-002: Detect manual sleep polling loops in Python
     if is_python and MANUAL_SLEEP_LOOP_PATTERN.search(content):

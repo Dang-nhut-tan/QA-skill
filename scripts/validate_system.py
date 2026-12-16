@@ -93,6 +93,7 @@ def validate_file_structure():
     assert (SYSTEM_ROOT / "hooks.json").exists(), "hooks.json missing"
     assert (SYSTEM_ROOT / "plugin.json").exists(), "plugin.json missing"
     assert (SYSTEM_ROOT / "templates" / "testcase-template.xlsx").exists(), "Excel template missing"
+    assert (SYSTEM_ROOT / "templates" / "github-actions-playwright.yml").exists(), "GitHub Actions CI template missing"
     assert (SYSTEM_ROOT / "references" / "severity-guidelines.md").exists(), "severity-guidelines.md missing"
     assert (SYSTEM_ROOT / "references" / "requirement-gaps-template.md").exists(), "requirement-gaps-template.md missing"
     assert (SYSTEM_ROOT / "references" / "business-terminology-guide.md").exists(), "business-terminology-guide.md missing"
@@ -114,7 +115,7 @@ def validate_skill_metadata(skills_root=None):
 
     discovered_dirs = [d.name for d in root.iterdir() if d.is_dir()]
 
-    # 1. Require all 13 canonical skills
+    # 1. Require all 14 canonical skills
     missing_skills = [sk for sk in REQUIRED_CANONICAL_SKILLS if sk not in discovered_dirs]
     if missing_skills:
         return ("FAIL", f"Missing required canonical skill(s): {missing_skills}")

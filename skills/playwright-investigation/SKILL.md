@@ -8,7 +8,7 @@ description: Verifies UI gaps via Playwright CLI/MCP, capturing DevTools logs an
 ## 1. Purpose, Hybrid Engine & Triggers
 * **Purpose:** Verify Step 2 UI gaps (`GAP-xxx`) live and embed **2–3 red-annotated step-by-step screenshots** (`evidence/`) plus DevTools diagnostics **directly inside `<module-name>-gaps.md`**. Do **NOT** create a separate bug report file, Step 3 repro `.spec.ts` files, or `--headed`/`--debug` commands (official automation specs are authored at Step 6 after Human Gate 2).
 * **Hybrid Architecture:**
-  * **Primary Engine (White-Box / Grey-Box): Playwright CLI Execution** — Live probing and screenshot capture via `npx playwright cli` or an ephemeral Playwright script (deleted right after capture).
+  * **Primary Engine (White-Box / Grey-Box): Playwright CLI Execution** — Live probing and screenshot capture via `npx playwright test` or an ephemeral Playwright Node script (deleted right after capture).
   * **Secondary / Fallback Engine (Black-Box / Obfuscated DOM): Playwright MCP Interactive Tools** — Fallback (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_evaluate`, `browser_take_screenshot`, `browser_console_messages`, `browser_network_requests`) when CLI is unavailable or DOM selectors are obfuscated.
 * **Trigger:** `GAP_ANALYSIS` → `RUNTIME_INVESTIGATION` (never bypass Step 3 directly to `TESTCASE_GENERATION`).
 * **Self-Contained Runtime Rules:** Zero-Sleep (`waitForTimeout` / `networkidle` prohibited; wait on `expect(locator).toBeVisible()`, `waitForResponse`, `waitForURL`, or `page.waitForRequest(req => req.url().includes('/api/'), { timeout: 1500 }).then(() => true).catch(() => false)` to prove a silent drop). Allowlist `local`/`test`/`staging` only (HALT on Production); prefix mutating test data `[QA-TEST]`, clean up after probing, and mask credentials.
@@ -33,5 +33,5 @@ description: Verifies UI gaps via Playwright CLI/MCP, capturing DevTools logs an
      `qa-agent verify-images <module-name>-gaps.md` *(runs `verify_and_embed_images.py`)*
 6. **Epistemic Restriction & Advance State:**
    * Report observed behavior neutrally (business policy rests with BA/PO). If app is unreachable, tag `[UNABLE_TO_VERIFY_UI]` with AST proof + manual steps.
-   * Advance state:
+   * Advance state (transition to `API_INVESTIGATION` first if backend/API gaps remain, otherwise advance to `TESTCASE_GENERATION`):
      `qa-agent state step-complete TESTCASE_GENERATION --artifact gap_analysis=<module-name>-gaps.md "Verified UI gaps with 2-3 annotated screenshots and DevTools diagnostics embedded in gaps report."`

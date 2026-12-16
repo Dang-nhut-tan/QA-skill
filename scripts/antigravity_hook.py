@@ -43,14 +43,19 @@ _EXPECT_PREFIX_PATTERN = re.compile(r"(?P<prefix>.*?)\bexpect(?:\s*\.\s*(?:soft|
 
 
 def is_qa_test_file(file_path: str) -> bool:
-    """Return True only when file_path targets a JS/TS test file or repro/guard/page/fixture artifact."""
+    """Return True when file_path targets a JS/TS test/helper file, Python test file, or test directory asset."""
     if not file_path:
         return False
     norm = file_path.replace("\\", "/").strip().lower()
     if norm.endswith(_TEST_FILE_SUFFIXES):
         return True
+    basename = norm.rsplit("/", 1)[-1]
+    if basename.endswith(".py") and (basename.startswith("test_") or basename.endswith("_test.py")):
+        return True
     marker_norm = norm if norm.startswith("/") else f"/{norm}"
-    return any(marker in marker_norm for marker in _TEST_DIR_MARKERS)
+    if any(marker in marker_norm for marker in _TEST_DIR_MARKERS):
+        return True
+    return "/tests/" in marker_norm and norm.endswith((".ts", ".js", ".mjs"))
 
 
 MAX_SESSION_CARDS = 3
@@ -86,7 +91,16 @@ def _discover_active_cards(workspace_dirs: List[Path]) -> Tuple[List[str], List[
 
             try:
                 data = json.loads(sf.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
+            except ValueError as exc:
+                corrupt_card = (
+                    f"FILE: {sf.name}\n"
+                    f"STATE: CORRUPT_JSON\n"
+                    f"VALID: no ({exc})\n"
+                    f"NEXT: Run `qa-agent state validate`"
+                )
+                entries.append((0, sf.name, corrupt_card, f"{sf.stem}:CORRUPT"))
+                continue
+            except OSError as exc:
                 logger.debug("Skipping unreadable state file %s: %s", sf, exc)
                 continue
 
@@ -137,9 +151,19 @@ def handle_session_start(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     dual_notes: List[str] = []
     seen_dual = set()
+    scan_dirs: List[Path] = list(unique_dirs)
+    seen_scan = set(unique_dirs)
     for ws_dir in unique_dirs:
         cfg = load_workspace_config(ws_dir)
         cfg_p = cfg.get("config_path")
+        if cfg_p:
+            try:
+                qa_root_p = Path(cfg["qa_root"]).resolve()
+                if qa_root_p not in seen_scan:
+                    seen_scan.add(qa_root_p)
+                    scan_dirs.append(qa_root_p)
+            except OSError as exc:
+                logger.debug("Unable to resolve qa_root %s: %s", cfg.get("qa_root"), exc)
         if cfg_p and cfg.get("is_dual_root") and cfg_p not in seen_dual:
             seen_dual.add(cfg_p)
             dual_notes.append(
@@ -147,7 +171,7 @@ def handle_session_start(payload: Dict[str, Any]) -> Dict[str, Any]:
                 f"qa_root={cfg['qa_root']} | no_comments={cfg['quality_gate']['no_comments']}"
             )
 
-    cards, overflow, has_invalid = _discover_active_cards(unique_dirs)
+    cards, overflow, has_invalid = _discover_active_cards(scan_dirs)
     if not cards and not dual_notes:
         return {}
 
@@ -259,6 +283,7 @@ def _scan_snippet_violations(
     content: str,
     target_path: str = "",
     quality_gate_cfg: Optional[Dict[str, Any]] = None,
+    test_rules_enabled: bool = True,
 ) -> List[str]:
     """Run fast, context-safe Quality Gate rules applicable to both full writes and partial edits."""
     qg = quality_gate_cfg or {}
@@ -268,51 +293,63 @@ def _scan_snippet_violations(
         if str(r).strip()
     } - set(NON_DISABLEABLE_RULES)
 
+    max_hits_per_rule = 5
+    rule_counts: Dict[str, int] = {}
     hits: List[Tuple[str, str, int]] = []
+
+    def add_hit(rule_id: str, msg: str, line_no: int) -> None:
+        cnt = rule_counts.get(rule_id, 0)
+        if cnt < max_hits_per_rule:
+            rule_counts[rule_id] = cnt + 1
+            hits.append((rule_id, msg, line_no))
+
     in_block_comment = False
     for idx, raw_line in enumerate(content.splitlines(), start=1):
         scan_line, in_block_comment = _strip_comments_for_line(raw_line, in_block_comment)
         stripped = scan_line.strip()
         if not stripped or stripped.startswith(("//", "/*", "*")):
             continue
-        if "PW-001" not in disabled and SLEEP_PATTERN.search(scan_line):
-            hits.append(("PW-001", "Arbitrary sleep or deprecated wait-for-networkidle is prohibited", idx))
-        if "PW-002" not in disabled and _EXPECT_CALL_PATTERN.search(scan_line):
-            if (
-                ASYNC_WEB_MATCHER_PATTERN.search(scan_line)
-                or "locator(" in scan_line
-                or "getBy" in scan_line
-                or "expect.poll" in scan_line
-            ):
-                match = _EXPECT_PREFIX_PATTERN.search(scan_line)
-                if match:
-                    prefix = match.group("prefix").strip()
-                    if not (
-                        prefix.endswith("await")
-                        or prefix.endswith("return")
-                        or prefix.startswith("return")
-                        or "await " in prefix
-                    ):
-                        hits.append(("PW-002", "Missing 'await' before async Playwright assertion", idx))
-        elif "PW-002" not in disabled and ASYNC_PAGE_ACTION_PATTERN.search(scan_line):
-            if not any(kw in scan_line for kw in ["await ", "return ", "Promise.all", "Promise.race", "void "]):
-                if not (stripped.startswith("const ") or stripped.startswith("let ") or stripped.startswith("var ")):
-                    hits.append(("PW-002", "Missing 'await' before async Playwright operation", idx))
-        if "PW-004" not in disabled and FOCUSED_TEST_PATTERN.search(scan_line):
-            hits.append(("PW-004", "Focused test (.only) is prohibited", idx))
-        if SECRET_PATTERN.search(scan_line) and not ENV_VAR_PATTERN.search(scan_line):
-            hits.append(("SEC-001", "Hardcoded secret or token literal detected", idx))
-        if len(hits) >= 5:
-            break
+        if test_rules_enabled:
+            if "PW-001" not in disabled and SLEEP_PATTERN.search(scan_line):
+                add_hit("PW-001", "Arbitrary sleep or deprecated wait-for-networkidle is prohibited", idx)
+            if "PW-002" not in disabled and _EXPECT_CALL_PATTERN.search(scan_line):
+                if (
+                    ASYNC_WEB_MATCHER_PATTERN.search(scan_line)
+                    or "locator(" in scan_line
+                    or "getBy" in scan_line
+                    or "expect.poll" in scan_line
+                ):
+                    match = _EXPECT_PREFIX_PATTERN.search(scan_line)
+                    if match:
+                        prefix = match.group("prefix").strip()
+                        if not (
+                            prefix.endswith("await")
+                            or prefix.endswith("return")
+                            or prefix.startswith("return")
+                            or "await " in prefix
+                        ):
+                            add_hit("PW-002", "Missing 'await' before async Playwright assertion", idx)
+            elif "PW-002" not in disabled and ASYNC_PAGE_ACTION_PATTERN.search(scan_line):
+                if not any(kw in scan_line for kw in ["await ", "return ", "Promise.all", "Promise.race", "void "]):
+                    if not (stripped.startswith("const ") or stripped.startswith("let ") or stripped.startswith("var ")):
+                        add_hit("PW-002", "Missing 'await' before async Playwright operation", idx)
+            if "PW-004" not in disabled and FOCUSED_TEST_PATTERN.search(scan_line):
+                add_hit("PW-004", "Focused test (.only) is prohibited", idx)
 
-    if len(hits) < 5 and qg.get("no_comments") and "PW-006" not in disabled:
+        secret_match = SECRET_PATTERN.search(scan_line)
+        if secret_match and not ENV_VAR_PATTERN.search(scan_line):
+            val = secret_match.group(0).lower()
+            if not any(safe in val for safe in ["process.env", "dummy", "placeholder", "xxx", "redacted", "test_id"]):
+                add_hit("SEC-001", "Hardcoded secret or token literal detected", idx)
+
+    if test_rules_enabled and qg.get("no_comments") and "PW-006" not in disabled:
         suffixes = tuple(str(s).lower() for s in qg.get("comment_check_suffixes", ()))
         norm_target = target_path.replace("\\", "/").strip().lower()
         if suffixes and norm_target.endswith(suffixes):
             allow_directives = bool(qg.get("allow_comment_directives", True))
             for comment_line, _ in find_js_ts_comment_lines(content, allow_directives=allow_directives):
-                hits.append(("PW-006", "Comments are prohibited by qa-workspace.json (no_comments=true)", comment_line))
-                if len(hits) >= 5:
+                add_hit("PW-006", "Comments are prohibited by qa-workspace.json (no_comments=true)", comment_line)
+                if rule_counts.get("PW-006", 0) >= max_hits_per_rule:
                     break
 
     grouped: Dict[Tuple[str, str], List[int]] = {}
@@ -326,7 +363,7 @@ def _scan_snippet_violations(
 
 
 def handle_pre_tool_guard(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Block test-quality or secret violations before write_file / edit_file writes a test file."""
+    """Block test-quality or secret violations before write_file / edit_file writes a file."""
     tool_call = payload.get("toolCall")
     if not isinstance(tool_call, dict):
         return {"decision": "allow"}
@@ -352,14 +389,18 @@ def handle_pre_tool_guard(payload: Dict[str, Any]) -> Dict[str, Any]:
     suffixes = tuple(str(s).lower() for s in qg.get("comment_check_suffixes", ()))
     norm_target = target_path.replace("\\", "/").strip().lower()
     matches_custom_suffix = bool(qg.get("no_comments") and suffixes and norm_target.endswith(suffixes))
-    if not is_qa_test_file(target_path) and not matches_custom_suffix:
-        return {"decision": "allow"}
+    test_rules_enabled = is_qa_test_file(target_path) or matches_custom_suffix
 
     content = _extract_tool_content(args)
     if not content.strip():
         return {"decision": "allow"}
 
-    reasons = _scan_snippet_violations(content, target_path=target_path, quality_gate_cfg=qg)
+    reasons = _scan_snippet_violations(
+        content,
+        target_path=target_path,
+        quality_gate_cfg=qg,
+        test_rules_enabled=test_rules_enabled,
+    )
     if reasons:
         return {
             "decision": "deny",

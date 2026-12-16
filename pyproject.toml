@@ -24,9 +24,6 @@ dev = [
   "PyYAML>=6.0,<7",
   "jsonschema>=4.20.0,<5",
 ]
-benchmark = [
-  "tiktoken>=0.7.0,<1",
-]
 
 [project.scripts]
 qa-agent = "qa_agent_system.scripts.cli:main"

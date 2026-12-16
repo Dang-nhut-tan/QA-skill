@@ -154,8 +154,12 @@ def evaluate_spec_completeness(spec_text: str) -> bool:
     if not spec_text or len(spec_text.strip().split()) < 10:
         return False
     text_lower = spec_text.lower()
-    gherkin_markers = ["given", "when", "then", "scenario", "kịch bản", "giả sử", "khi", "thì", "quy tắc"]
-    if sum(1 for m in gherkin_markers if m in text_lower) >= 3:
+    gherkin_re = re.compile(
+        r'^\s*(?:[-*]\s*)?(given|when|then|scenario|kịch\s+bản|giả\s+sử|khi|thì|quy\s+tắc)\b',
+        re.IGNORECASE | re.MULTILINE,
+    )
+    matched_markers = {re.sub(r'\s+', ' ', m.lower()) for m in gherkin_re.findall(spec_text)}
+    if len(matched_markers) >= 3:
         return True
     ac_markers = [
         "acceptance criteria", "tiêu chí nghiệm thu", "điều kiện chấp nhận", 
@@ -194,7 +198,7 @@ class BaseLanguageASTAdapter(ABC):
                     if len(s) >= 3:
                         terms.add(s)
                         terms.add(s.replace("_", ""))
-        filtered = [t for t in terms if len(t) >= 2]
+        filtered = sorted((t for t in terms if len(t) >= 2), key=lambda t: (t != action_clean, len(t), t))
         return filtered or ([action_clean] if action_clean else [])
 
     @staticmethod
@@ -222,6 +226,11 @@ class BaseLanguageASTAdapter(ABC):
         results: List[Path] = []
         for td in target_dirs:
             dir_p = (repo_path / td).resolve()
+            if dir_p.is_file():
+                if dir_p.name.endswith(self.extensions) and dir_p not in seen_files:
+                    seen_files.add(dir_p)
+                    results.append(dir_p)
+                continue
             if not dir_p.is_dir():
                 continue
             for root, dirnames, files in os.walk(dir_p):
@@ -269,7 +278,12 @@ class JavaScriptTypeScriptASTAdapter(BaseLanguageASTAdapter):
 
         seen_candidates = set()
 
-        for f_path in self._iter_target_files(resolved_repo, scope_hint=scope_hint):
+        for f_path in self._iter_target_files(
+            resolved_repo,
+            scope_hint=scope_hint,
+            extra_dirs=("src", "app", "lib", "pages", "components", "services", "controllers", "routes", "api", "public"),
+            include_root_files=True,
+        ):
             try:
                 content = f_path.read_text(encoding="utf-8", errors="ignore")
                 rel_p = f_path.relative_to(resolved_repo).as_posix()
@@ -277,7 +291,7 @@ class JavaScriptTypeScriptASTAdapter(BaseLanguageASTAdapter):
 
                 for p_regex in p_patterns:
                     for match in p_regex.finditer(content):
-                        m_name = match.group(1).replace("async", "").strip()
+                        m_name = re.sub(r'^async\s+', '', match.group(1)).strip()
                         if not self._matches_search_terms(m_name, search_terms):
                             continue
 
@@ -620,7 +634,7 @@ class MethodDiscoveryEngine:
                     if len(s) >= 3:
                         terms.add(s)
                         terms.add(s.replace("_", ""))
-        return [t for t in terms if len(t) >= 2]
+        return sorted((t for t in terms if len(t) >= 2), key=lambda t: (t != action_clean, len(t), t))
 
     def discover_candidates(self, action_name: str, scope_hint: Optional[str] = None, fallback: bool = True, max_candidates: int = 30) -> List[Dict[str, Any]]:
         """
@@ -633,11 +647,15 @@ class MethodDiscoveryEngine:
         conn = self._get_db()
         if conn:
             cur = conn.cursor()
-            base_where = """
+            search_terms = self._get_search_terms(action_name)[:25] or ([action_clean] if action_clean else [])
+            term_clauses = []
+            params: List[Any] = []
+            for term in search_terms:
+                term_clauses.append("(lower(name) = ? OR lower(name) LIKE ? OR lower(qualified_name) LIKE ?)")
+                params.extend([term, f"%{term}%", f"%{term}%"])
+            base_where = f"""
             WHERE (
-                lower(name) = ?
-                OR lower(name) LIKE ?
-                OR lower(qualified_name) LIKE ?
+                {' OR '.join(term_clauses)}
             )
             AND kind IN ('function', 'method', 'arrow_function', 'constant', 'property', 'class')
             """
@@ -646,7 +664,6 @@ class MethodDiscoveryEngine:
             SELECT id, kind, name, qualified_name, file_path, start_line, end_line, signature, docstring, is_exported
             FROM nodes
             """ + base_where
-            params = [action_clean, f"%{action_clean}%", f"%{action_clean}%"]
 
             if scope_hint:
                 count_sql += " AND lower(file_path) LIKE ?"
@@ -1023,6 +1040,12 @@ class MethodDiscoveryEngine:
             
         conn = self._get_db()
         if not conn:
+            self.last_traversal_report = {
+                "discovery_status": "DISCOVERY_INCOMPLETE",
+                "reason": ["CODEGRAPH_DB_UNAVAILABLE"],
+                "visited_nodes": 0,
+                "unvisited_nodes": [],
+            }
             return []
         cur = conn.cursor()
         
@@ -1189,32 +1212,82 @@ def _compact_discovery_payload(res: Dict[str, Any]) -> Dict[str, Any]:
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="CodeGraph Method Discovery & Reuse Engine")
-    parser.add_argument("action", help="Action or method name to search (e.g. 'login', 'add', 'submitInquiry')")
+    parser.add_argument("action", nargs="?", default=None, help="Action or method name to search (or comma-separated actions)")
+    parser.add_argument("--actions", default=None, help="Comma-separated list of actions for single-process batch discovery")
     parser.add_argument("--repo", default=None, help="Repository root path (default: qa-workspace.json source_root or current directory)")
     parser.add_argument("--scope", help="Optional file or module scope hint")
     parser.add_argument("--level", type=int, default=2, choices=[1, 2, 3, 4, 5], help="Progressive context depth level (default: 2)")
+    parser.add_argument("--adaptive-spec", default=None, help="Optional spec markdown file to run Adaptive Level 4 snippet discovery")
+    parser.add_argument("--max-snippets", type=int, default=5, help="Max adaptive snippets when --adaptive-spec is provided (default: 5)")
     parser.add_argument("--json", action="store_true", help="Output raw JSON")
-    parser.add_argument("--compact", "-c", action="store_true", help="Deduplicate fields and minify JSON when --json is set")
-    parser.add_argument("-o", "--output", help="Write full JSON to file and print compact summary")
+    parser.add_argument("--compact", "-c", action="store_true", help="Deduplicate fields and minify JSON when --json or -o is set")
+    parser.add_argument("-o", "--output", help="Write JSON to file and print compact summary")
 
     args = parser.parse_args()
+    raw_actions_str = args.actions or (args.action if args.action and "," in args.action else None)
+    if not raw_actions_str and not args.action:
+        parser.error("Provide positional <action> or --actions <a1,a2,...>")
+
     target_repo = resolve_source_root(args.repo)
     engine = MethodDiscoveryEngine(target_repo)
-    res = engine.discover_and_evaluate(args.action, args.scope, level=args.level)
+    if raw_actions_str:
+        action_list = [a.strip() for a in raw_actions_str.split(",") if a.strip()]
+        batch_results = [engine.discover_and_evaluate(act, args.scope, level=args.level) for act in action_list]
+        res: Dict[str, Any] = {
+            "batch": True,
+            "count": len(batch_results),
+            "results": batch_results,
+        }
+        is_batch = True
+    else:
+        res = engine.discover_and_evaluate(args.action, args.scope, level=args.level)
+        if args.adaptive_spec:
+            spec_p = Path(args.adaptive_spec)
+            spec_txt = spec_p.read_text(encoding="utf-8", errors="ignore") if spec_p.is_file() else str(args.adaptive_spec)
+            snippets = engine.discover_adaptive_core_snippets(
+                spec_txt,
+                entry_actions=[args.action] if args.action else None,
+                max_snippets=args.max_snippets,
+            )
+            res["adaptive_snippets"] = snippets
+            if engine.last_traversal_report:
+                res["traversal_report"] = engine.last_traversal_report
+        is_batch = False
     engine.close()
+
+    def _to_compact_out(payload_obj: Dict[str, Any]) -> Dict[str, Any]:
+        if is_batch:
+            return {
+                "batch": True,
+                "count": payload_obj["count"],
+                "results": [_compact_discovery_payload(item) for item in payload_obj["results"]],
+            }
+        return _compact_discovery_payload(payload_obj)
 
     if args.output:
         out_p = Path(args.output)
         out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_payload = _to_compact_out(res) if args.compact else res
         with open(out_p, "w", encoding="utf-8") as f:
-            json.dump(res, f, indent=2, ensure_ascii=False)
-        print(f"[DISCOVERY] Action: '{res['action']}' | Result: {res['classification']} | Source: {res.get('discovery_source', 'N/A')}")
-        print(f"Saved full discovery context to: {out_p}")
+            if args.compact:
+                json.dump(out_payload, f, separators=(",", ":"), ensure_ascii=False)
+            else:
+                json.dump(out_payload, f, indent=2, ensure_ascii=False)
+        if is_batch:
+            print(f"[SAVED] Batch discovery ({res['count']} actions) -> {out_p}")
+        elif args.compact:
+            print(f"[SAVED] {res['action']} | {res['classification']} -> {out_p}")
+        else:
+            print(f"[DISCOVERY] Action: '{res['action']}' | Result: {res['classification']} | Source: {res.get('discovery_source', 'N/A')}")
+            print(f"Saved full discovery context to: {out_p}")
     elif args.json:
         if args.compact:
-            print(json.dumps(_compact_discovery_payload(res), separators=(",", ":"), ensure_ascii=False))
+            print(json.dumps(_to_compact_out(res), separators=(",", ":"), ensure_ascii=False))
         else:
             print(json.dumps(res, indent=2, ensure_ascii=False))
+    elif is_batch:
+        for item in res["results"]:
+            print(f"- {item['action']}: {item['classification']} ({item['status']})")
     else:
         print(f"=== METHOD DISCOVERY: '{res['action']}' ===")
         print(f"Classification : {res['classification']}")

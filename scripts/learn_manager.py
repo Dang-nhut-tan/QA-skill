@@ -157,7 +157,14 @@ def propose_learning(title: str, issue: str, root_cause: str, solution: str, tar
     _, learnings_file = resolve_learnings_context(project_root)
     
     data = load_learnings(learnings_file)
-    proposal_id = f"LRN-{len(data.get('proposals', [])) + len(data.get('applied', [])) + 1:03d}"
+    max_id_num = 0
+    for bucket in ("proposals", "applied", "rejected"):
+        for item in data.get(bucket, []):
+            if isinstance(item, dict):
+                m = re.match(r"^LRN-(\d+)$", str(item.get("id", "")).strip(), re.IGNORECASE)
+                if m:
+                    max_id_num = max(max_id_num, int(m.group(1)))
+    proposal_id = f"LRN-{max_id_num + 1:03d}"
     
     proposal = {
         "id": proposal_id,

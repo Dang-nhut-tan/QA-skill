@@ -91,11 +91,11 @@ def parse_approved_workbook(excel_path: Path) -> Dict[str, Any]:
     seen_ids = set()
 
     for row_idx in range(2, ws.max_row + 1):
-        tc_id = ws.cell(row=row_idx, column=col_map["Test Case ID"]).value
-        if not tc_id:
+        tc_id_raw = ws.cell(row=row_idx, column=col_map["Test Case ID"]).value
+        tc_id_str = desanitize_cell_value(tc_id_raw)
+        if not tc_id_str:
             continue
 
-        tc_id_str = str(tc_id).strip()
         tc_id_lower = tc_id_str.lower()
         if tc_id_lower in seen_ids:
             return {
@@ -122,12 +122,12 @@ def parse_approved_workbook(excel_path: Path) -> Dict[str, Any]:
             "test_data": desanitize_cell_value(ws.cell(row=row_idx, column=col_map["Test Data"]).value),
             "steps": desanitize_cell_value(ws.cell(row=row_idx, column=col_map["Test Steps"]).value),
             "expected_result": desanitize_cell_value(ws.cell(row=row_idx, column=col_map["Expected Result"]).value),
-            "severity": str(ws.cell(row=row_idx, column=col_map["Severity"]).value or "").strip(),
+            "severity": desanitize_cell_value(ws.cell(row=row_idx, column=col_map["Severity"]).value),
             "automation_ready": "Yes" if is_ready else "No",
             "automation_blocker": desanitize_cell_value(ws.cell(row=row_idx, column=col_map.get("Automation Blocker", 10)).value) if "Automation Blocker" in col_map else "",
-            "requirement_ref": str(ws.cell(row=row_idx, column=col_map.get("Requirement Reference", 11)).value or "").strip() if "Requirement Reference" in col_map else "",
+            "requirement_ref": desanitize_cell_value(ws.cell(row=row_idx, column=col_map.get("Requirement Reference", 11)).value) if "Requirement Reference" in col_map else "",
             "notes": desanitize_cell_value(ws.cell(row=row_idx, column=col_map.get("Notes", 12)).value) if "Notes" in col_map else "",
-            "status": str(ws.cell(row=row_idx, column=col_map.get("Status", 13)).value or "Pending").strip() if "Status" in col_map else "Pending"
+            "status": desanitize_cell_value(ws.cell(row=row_idx, column=col_map.get("Status", 13)).value) or "Pending" if "Status" in col_map else "Pending"
         }
 
         all_cases.append(tc_item)
@@ -204,15 +204,19 @@ if __name__ == "__main__":
     if args.ready_only and args.output:
         out_p = Path(args.output)
         out_p.parent.mkdir(parents=True, exist_ok=True)
+        ready_list = [_compact_case(tc) for tc in res["ready_testcases"]] if args.compact else res["ready_testcases"]
         payload = {
             "success": True,
             "excel_path": str(file_p.resolve()),
             "total_cases": res.get("total_cases", len(res["ready_testcases"])),
-            "total_ready": len(res["ready_testcases"]),
-            "ready_testcases": res["ready_testcases"]
+            "total_ready": len(ready_list),
+            "ready_testcases": ready_list,
         }
         with open(out_p, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2, ensure_ascii=False)
+            if args.compact:
+                json.dump(payload, f, separators=(",", ":"), ensure_ascii=False)
+            else:
+                json.dump(payload, f, indent=2, ensure_ascii=False)
         print(f"[SAVED] Automation-ready test cases saved to: {out_p}")
         print_ready_summary(res, max_items=5)
         sys.exit(0)
@@ -221,8 +225,15 @@ if __name__ == "__main__":
     if args.output:
         out_p = Path(args.output)
         out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_payload = dict(res)
+        if args.compact:
+            out_payload["ready_testcases"] = [_compact_case(tc) for tc in res["ready_testcases"]]
+            out_payload["skipped_testcases"] = [_compact_case(tc) for tc in res["skipped_testcases"]]
         with open(out_p, "w", encoding="utf-8") as f:
-            json.dump(res, f, indent=2, ensure_ascii=False)
+            if args.compact:
+                json.dump(out_payload, f, separators=(",", ":"), ensure_ascii=False)
+            else:
+                json.dump(out_payload, f, indent=2, ensure_ascii=False)
         print(f"[SAVED] Full test cases saved to: {out_p}")
         print_ready_summary(res, max_items=5)
         sys.exit(0)
@@ -231,7 +242,11 @@ if __name__ == "__main__":
     if args.tc_id:
         target = next((tc for tc in res["ready_testcases"] + res["skipped_testcases"] if tc["id"].lower() == args.tc_id.lower()), None)
         if target:
-            print(json.dumps(target, indent=2, ensure_ascii=False))
+            out_tc = _compact_case(target) if args.compact else target
+            if args.compact:
+                print(json.dumps(out_tc, separators=(",", ":"), ensure_ascii=False))
+            else:
+                print(json.dumps(out_tc, indent=2, ensure_ascii=False))
         else:
             print(f"[ERROR] Test case '{args.tc_id}' not found.", file=sys.stderr)
             sys.exit(1)

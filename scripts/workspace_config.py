@@ -21,6 +21,9 @@ from typing import Any, Dict, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 CONFIG_FILENAME = "qa-workspace.json"
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+CI_TEMPLATE_PATH = PLUGIN_ROOT / "templates" / "github-actions-playwright.yml"
+DEFAULT_CI_WORKFLOW_REL = Path(".github") / "workflows" / "playwright.yml"
 DEFAULT_COMMENT_SUFFIXES: Tuple[str, ...] = (
     ".spec.ts",
     ".spec.js",
@@ -29,7 +32,13 @@ DEFAULT_COMMENT_SUFFIXES: Tuple[str, ...] = (
     ".page.ts",
     ".page.js",
 )
-NON_DISABLEABLE_RULES = frozenset({"SEC-001", "SEC-002", "IO-001", "PY-003"})
+NON_DISABLEABLE_RULES = frozenset({
+    "SEC-001", "SEC-002", "IO-001",
+    "PW-001", "PW-002", "PW-003", "PW-004",
+    "QA-001", "QA-002", "QA-003", "QA-004", "QA-005", "QA-006",
+    "PY-001", "PY-002", "PY-003",
+    "ARCH-001", "PERF-001", "C2-001", "C3-001",
+})
 
 _DIRECTIVE_PATTERN = re.compile(
     r"^\s*(?:@ts-(?:check|nocheck|ignore|expect-error)\b|"
@@ -300,6 +309,21 @@ def find_js_ts_comment_lines(content: str, allow_directives: bool = True) -> Lis
     return hits
 
 
+def find_github_workflows(target_dir: Path) -> List[Path]:
+    """Return sorted existing GitHub Actions workflow files (.yml/.yaml) under target_dir."""
+    workflows_dir = target_dir.resolve() / ".github" / "workflows"
+    if not workflows_dir.is_dir():
+        return []
+    return sorted(
+        [
+            p
+            for p in workflows_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in (".yml", ".yaml")
+        ],
+        key=lambda p: p.name.lower(),
+    )
+
+
 def init_workspace(
     target_dir: Path,
     source_root: str,
@@ -307,9 +331,10 @@ def init_workspace(
     allow_directives: bool = True,
     write_agents_md: bool = False,
     git_init: bool = False,
+    write_ci: bool = False,
     force: bool = False,
 ) -> Path:
-    """Create `qa-workspace.json` (and optional `AGENTS.md` / `.git` repo) inside target_dir."""
+    """Create `qa-workspace.json` (and optional `AGENTS.md` / `.git` repo / CI workflow) inside target_dir."""
     target_dir = target_dir.resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
     cfg_path = target_dir / CONFIG_FILENAME
@@ -357,12 +382,32 @@ def init_workspace(
                 encoding="utf-8",
             )
 
+    if write_ci:
+        existing_workflows = find_github_workflows(target_dir)
+        if not existing_workflows or force:
+            if not CI_TEMPLATE_PATH.is_file():
+                raise FileNotFoundError(f"Missing CI workflow template: {CI_TEMPLATE_PATH}")
+            ci_target = target_dir / DEFAULT_CI_WORKFLOW_REL
+            ci_target.parent.mkdir(parents=True, exist_ok=True)
+            ci_target.write_text(CI_TEMPLATE_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+        else:
+            logger.info(
+                "Existing GitHub Actions workflow(s) preserved in %s: %s",
+                target_dir,
+                ", ".join(p.name for p in existing_workflows),
+            )
+
     return cfg_path
 
 
 def _print_workspace_summary(target_dir: Path, as_json: bool = False, compact: bool = False) -> None:
     cfg = load_workspace_config(target_dir)
     cfg["source_root_exists"] = Path(cfg["source_root"]).is_dir()
+    qa_root_path = Path(cfg["qa_root"])
+    workflows = find_github_workflows(qa_root_path)
+    rel_workflows = [w.relative_to(qa_root_path).as_posix() for w in workflows]
+    cfg["has_github_ci"] = bool(rel_workflows)
+    cfg["github_workflows"] = rel_workflows
     if as_json:
         if compact:
             print(json.dumps(cfg, separators=(",", ":"), ensure_ascii=False))
@@ -375,6 +420,8 @@ def _print_workspace_summary(target_dir: Path, as_json: bool = False, compact: b
         print(f"QA Root (Output)  : {cfg['qa_root']}")
         print(f"PW-006 no_comments: {cfg['quality_gate']['no_comments']} (allow_directives={cfg['quality_gate']['allow_comment_directives']})")
         print(f"Disabled Rules    : {cfg['quality_gate']['disabled_rules'] or 'none'}")
+        ci_display = ", ".join(rel_workflows) if rel_workflows else "missing (use --write-ci)"
+        print(f"GitHub Actions CI : {ci_display}")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -391,6 +438,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--strict-comments", action="store_true", help="When --no-comments is enabled, also disallow @ts-/eslint directives")
     p_init.add_argument("--write-agents-md", action="store_true", help="Also generate a concise dual-root AGENTS.md pointer")
     p_init.add_argument("--git-init", action="store_true", help="Initialize git repository and QA .gitignore in target directory")
+    p_init.add_argument("--write-ci", action="store_true", help="Generate .github/workflows/playwright.yml if no GitHub Actions workflow exists")
     p_init.add_argument("--force", action="store_true", help="Overwrite existing qa-workspace.json")
 
     p_show = sub.add_parser("show", help="Print effective resolved workspace configuration")
@@ -413,6 +461,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 allow_directives=not args.strict_comments,
                 write_agents_md=args.write_agents_md,
                 git_init=args.git_init,
+                write_ci=args.write_ci,
                 force=args.force,
             )
         except FileExistsError as exc:

@@ -31,8 +31,7 @@ description: Runs Playwright suites via CLI, classifies failures, runs up to 2 a
 
 ## 3. Deliverable & Completion
 1. Write `automation-summary.md` containing: Executive Summary Table (Total, Passed, Failed, Duration), Traceability Matrix (Excel `TC-xxx` -> Automated Test -> Result), and Defect Log (stack trace, screenshot link, classification).
-2. Finalize workflow state:
+2. Finalize workflow state in one call:
    ```bash
-   qa-agent state set-artifact automation_summary automation-summary.md
-   qa-agent state transition COMPLETED "Workflow execution completed successfully"
+   qa-agent state step-complete COMPLETED --artifact automation_summary=automation-summary.md "Workflow execution completed successfully"
    ```

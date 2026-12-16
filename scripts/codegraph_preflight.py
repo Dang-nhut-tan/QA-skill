@@ -23,9 +23,9 @@ from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List
 
 try:
-    from scripts.workspace_config import ensure_git_info_exclude, load_workspace_config, resolve_source_root
+    from scripts.workspace_config import ensure_git_info_exclude, is_path_inside, load_workspace_config, resolve_source_root
 except ImportError:
-    from workspace_config import ensure_git_info_exclude, load_workspace_config, resolve_source_root
+    from workspace_config import ensure_git_info_exclude, is_path_inside, load_workspace_config, resolve_source_root
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +117,18 @@ class CodeGraphPreflight:
         valid, _ = self.check_repo_validity()
         return valid
 
+    def _resolve_active_workspace_cfg(self) -> Dict[str, Any]:
+        ws_cfg = load_workspace_config()
+        if not ws_cfg.get("is_dual_root"):
+            repo_cfg = load_workspace_config(self.repo_path)
+            if repo_cfg.get("is_dual_root"):
+                return repo_cfg
+        return ws_cfg
+
+    def _is_dual_root_source_repo(self) -> bool:
+        ws_cfg = self._resolve_active_workspace_cfg()
+        return bool(ws_cfg.get("is_dual_root")) and is_path_inside(self.repo_path, Path(ws_cfg["source_root"]))
+
     def check_repo_validity(self) -> Tuple[bool, str]:
         if not self.repo_path.exists() or not self.repo_path.is_dir():
             msg = f"Target repository path does not exist or is not a directory: {self.repo_path}"
@@ -125,7 +137,7 @@ class CodeGraphPreflight:
 
         if not os.access(self.repo_path, os.W_OK):
             has_existing_db = self.db_path.exists() and self.db_path.stat().st_size > 0
-            ws_cfg = load_workspace_config()
+            ws_cfg = self._resolve_active_workspace_cfg()
             if has_existing_db:
                 self.results["read_only_fallback"] = True
                 self.results["diagnostics"].append("Source repo is read-only; using existing .codegraph/codegraph.db")
@@ -165,6 +177,15 @@ class CodeGraphPreflight:
 
         if self.results.get("read_only_fallback"):
             return False
+
+        if self._is_dual_root_source_repo():
+            git_info = self.repo_path.resolve() / ".git" / "info"
+            if not (git_info.is_dir() and ensure_git_info_exclude(self.repo_path, ".codegraph/")):
+                self.results["read_only_fallback"] = True
+                self.results["diagnostics"].append(
+                    "Dual-root source repo cannot locally exclude .codegraph/ via .git/info/exclude; skipping codegraph init to keep source_root clean."
+                )
+                return False
 
         if not auto_init:
             self.results["diagnostics"].append(f"{msg} and auto-init is disabled.")
@@ -261,6 +282,8 @@ class CodeGraphPreflight:
                 logger.warning("CodeGraph files table does not expose modified_at: %s", exc)
             last_indexed_epoch = res[0] if res and res[0] else 0
             conn.close()
+            if last_indexed_epoch == 0 and self.db_path.exists():
+                last_indexed_epoch = int(self.db_path.stat().st_mtime * 1000)
 
             newest_src_mtime = 0
             ignored_dirs = {
@@ -270,7 +293,7 @@ class CodeGraphPreflight:
             for root, dirs, files in os.walk(self.repo_path):
                 dirs[:] = [d for d in dirs if d not in ignored_dirs]
                 for f in files:
-                    if f.endswith((".ts", ".tsx", ".js", ".jsx", ".py", ".go")):
+                    if f.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".py", ".go", ".java", ".cs", ".php")):
                         try:
                             m = int((Path(root) / f).stat().st_mtime * 1000)
                             if m > newest_src_mtime:

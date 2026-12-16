@@ -365,3 +365,107 @@ def test_codegraph_dev_only_exclude_and_quick_audit_uses_source_root(tmp_path, m
     assert auditor.discovery_metadata["symbols_count"] >= 1
     assert Path(auditor.discovery_metadata["file"]) == target_ts.resolve()
 
+
+def test_workspace_init_write_ci_and_preserve_existing_workflow(tmp_path):
+    import yaml
+
+    template_path = PROJECT_ROOT / "templates" / "github-actions-playwright.yml"
+    template_text = template_path.read_text(encoding="utf-8")
+    parsed_tpl = yaml.safe_load(template_text)
+    assert isinstance(parsed_tpl, dict)
+    triggers = parsed_tpl.get("on") if "on" in parsed_tpl else parsed_tpl.get(True)
+    assert isinstance(triggers, dict)
+    assert "pull_request" in triggers
+    assert "workflow_dispatch" in triggers
+    assert "qa-gate-and-e2e" in parsed_tpl.get("jobs", {})
+    assert "qa-agent quality-gate --compact" in template_text
+    assert "npx playwright test" in template_text
+    assert "actions/upload-artifact@v4" in template_text
+    assert "gh run view" in template_text
+
+    dev_repo = tmp_path / "dev-app"
+    dev_repo.mkdir()
+    cli_py = str(PROJECT_ROOT / "scripts" / "cli.py")
+
+    # 1. Opt-in: without --write-ci, no workflow file is created
+    qa_no_ci = tmp_path / "qa-no-ci"
+    qa_no_ci.mkdir()
+    subprocess.run(
+        [sys.executable, cli_py, "workspace", "init", "--source", "../dev-app"],
+        cwd=str(qa_no_ci),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert not (qa_no_ci / ".github" / "workflows" / "playwright.yml").exists()
+    res_no_ci = subprocess.run(
+        [sys.executable, cli_py, "workspace", "show", "--json"],
+        cwd=str(qa_no_ci),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    shown_no_ci = json.loads(res_no_ci.stdout)
+    assert shown_no_ci["has_github_ci"] is False
+    assert shown_no_ci["github_workflows"] == []
+
+    # 2. With --write-ci on clean repo, generates .github/workflows/playwright.yml inside qa_root only
+    qa_with_ci = tmp_path / "qa-with-ci"
+    qa_with_ci.mkdir()
+    res_init_ci = subprocess.run(
+        [sys.executable, cli_py, "workspace", "init", "--source", "../dev-app", "--write-ci"],
+        cwd=str(qa_with_ci),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    generated_ci = qa_with_ci / ".github" / "workflows" / "playwright.yml"
+    assert generated_ci.is_file()
+    assert not (dev_repo / ".github").exists()
+    assert "GitHub Actions CI : .github/workflows/playwright.yml" in res_init_ci.stdout
+    assert isinstance(yaml.safe_load(generated_ci.read_text(encoding="utf-8")), dict)
+
+    res_show_ci = subprocess.run(
+        [sys.executable, cli_py, "workspace", "show", "--json"],
+        cwd=str(qa_with_ci),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    shown_ci = json.loads(res_show_ci.stdout)
+    assert shown_ci["has_github_ci"] is True
+    assert shown_ci["github_workflows"] == [".github/workflows/playwright.yml"]
+
+    # 3. Existing workflow is preserved without creating a duplicate playwright.yml (without --force)
+    qa_existing_ci = tmp_path / "qa-existing-ci"
+    workflows_dir = qa_existing_ci / ".github" / "workflows"
+    workflows_dir.mkdir(parents=True)
+    custom_ci = workflows_dir / "custom-ci.yml"
+    sentinel = "name: Existing Custom CI\non: [push]\n"
+    custom_ci.write_text(sentinel, encoding="utf-8")
+
+    subprocess.run(
+        [sys.executable, cli_py, "workspace", "init", "--source", "../dev-app", "--write-ci"],
+        cwd=str(qa_existing_ci),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert custom_ci.read_text(encoding="utf-8") == sentinel
+    assert not (workflows_dir / "playwright.yml").exists()
+
+    res_existing_show = subprocess.run(
+        [sys.executable, cli_py, "workspace", "show", "--json"],
+        cwd=str(qa_existing_ci),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    shown_existing = json.loads(res_existing_show.stdout)
+    assert shown_existing["has_github_ci"] is True
+    assert shown_existing["github_workflows"] == [".github/workflows/custom-ci.yml"]
+
+    init_skill = (PROJECT_ROOT / "skills" / "init-project" / "SKILL.md").read_text(encoding="utf-8")
+    assert "ask_question" in init_skill
+    assert "--write-ci" in init_skill
+

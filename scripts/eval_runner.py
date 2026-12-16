@@ -55,7 +55,7 @@ def _split_gap_entries(gaps_text: str) -> List[str]:
     entries: List[str] = []
     current: List[str] = []
     for line in gaps_text.splitlines():
-        if re.match(r"^\s*#{2,4}\s+", line):
+        if re.match(r"^\s*#{2,3}\s+", line) or re.match(r"^\s*####\s+(?:gap|bug|def|guard)[-\s]?\d+", line, re.IGNORECASE):
             if current:
                 entries.append("\n".join(current))
                 current = []

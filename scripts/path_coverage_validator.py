@@ -42,7 +42,7 @@ EDGE_OP_RE = re.compile(
     r"|==>\|([^|]*)\|"
     r"|--\|([^|]*)\|-->"
     r"|--\s+([^-\n]+?)\s+-->"
-    r"|-\.\s*([^.\n]+?)\s*\.->"
+    r"|-\.\s*([^\n]+?)\s*\.->"
     r"|==\s*([^=\n]+?)\s*==>"
     r"|-->|-\.->|==>"
     r")\s*"
@@ -266,6 +266,7 @@ def _enumerate_block_paths(
 
     entry_nodes: List[str] = block.get("entry_nodes", nodes[:1])
     raw_paths: List[Tuple[List[str], List[Tuple[str, str, str]]]] = []
+    truncated = False
 
     def dfs(
         curr: str,
@@ -273,7 +274,9 @@ def _enumerate_block_paths(
         edge_seq: List[Tuple[str, str, str]],
         visited_edges: Set[Tuple[str, str, str]],
     ) -> None:
+        nonlocal truncated
         if len(raw_paths) >= max_paths * 6:
+            truncated = True
             return
         outgoing = adj.get(curr, [])
         if not outgoing:
@@ -307,7 +310,7 @@ def _enumerate_block_paths(
     covered_edges: Set[Tuple[str, str, str]] = set()
     basis_paths: List[Dict[str, Any]] = []
 
-    for node_seq, edge_seq in raw_paths:
+    for raw_idx, (node_seq, edge_seq) in enumerate(raw_paths):
         new_edges = [ek for ek in edge_seq if ek not in covered_edges]
         if new_edges or not basis_paths:
             covered_edges.update(edge_seq)
@@ -319,8 +322,11 @@ def _enumerate_block_paths(
                 "summary": " -> ".join(node_seq),
             })
             if len(basis_paths) >= max_paths:
+                if raw_idx + 1 < len(raw_paths):
+                    truncated = True
                 break
 
+    block["paths_truncated"] = truncated
     return basis_paths
 
 
@@ -331,12 +337,17 @@ def enumerate_independent_paths(graph: Dict[str, Any], max_paths: int = 50) -> L
     """
     blocks: List[Dict[str, Any]] = graph.get("blocks") or [graph]
     all_paths: List[Dict[str, Any]] = []
+    graph_truncated = False
     for block in blocks:
         remaining = max_paths - len(all_paths)
         if remaining <= 0:
+            graph_truncated = True
             break
         block_paths = _enumerate_block_paths(block, start_index=len(all_paths) + 1, max_paths=remaining)
+        if block.get("paths_truncated"):
+            graph_truncated = True
         all_paths.extend(block_paths)
+    graph["paths_truncated"] = graph_truncated
     return all_paths
 
 
@@ -452,8 +463,8 @@ def validate_greybox_path_coverage(
     # ------------------------------------------------------------------
     # Gate 2: Zero Duplicate Test Cases (Across White-Box & Black-Box)
     # ------------------------------------------------------------------
-    sig_steps_data: Dict[Tuple[str, str, str], List[str]] = defaultdict(list)
-    sig_name_steps: Dict[Tuple[str, str], List[str]] = defaultdict(list)
+    sig_steps_data: Dict[Tuple[str, str, str, str], List[Tuple[int, str]]] = defaultdict(list)
+    sig_name_steps: Dict[Tuple[str, str], List[Tuple[int, str]]] = defaultdict(list)
 
     for idx, tc in enumerate(testcases):
         tc_id = str(tc.get("id", f"ROW-{idx + 1}"))
@@ -461,23 +472,25 @@ def validate_greybox_path_coverage(
         norm_pre = normalize_text(tc.get("preconditions", ""))
         norm_steps = normalize_text(tc.get("steps", ""))
         norm_data = normalize_text(tc.get("test_data", ""))
+        norm_exp = normalize_text(tc.get("expected_result", ""))
 
-        # Include norm_pre so distinct RBAC / Decision Table roles with same steps+data are NOT falsely flagged
+        # Include norm_pre and norm_exp so distinct RBAC/expected-outcome cases are NOT falsely flagged
         if norm_steps:
-            sig_steps_data[(norm_pre, norm_steps, norm_data)].append(tc_id)
+            sig_steps_data[(norm_pre, norm_steps, norm_data, norm_exp)].append((idx, tc_id))
         if norm_name and norm_steps:
-            sig_name_steps[(norm_name, norm_steps)].append(tc_id)
+            sig_name_steps[(norm_name, norm_steps)].append((idx, tc_id))
 
     duplicate_groups: List[Dict[str, Any]] = []
     seen_group_sets: Set[Tuple[str, ...]] = set()
-    duplicate_excess_count = 0
+    redundant_indices: Set[int] = set()
 
-    for (p_val, s_val, d_val), ids in sig_steps_data.items():
-        if len(ids) > 1:
+    for (p_val, s_val, d_val, _exp_val), pairs in sig_steps_data.items():
+        if len(pairs) > 1:
+            ids = [tc_id for _, tc_id in pairs]
             key = tuple(sorted(ids))
+            redundant_indices.update(row_idx for row_idx, _ in pairs[1:])
             if key not in seen_group_sets:
                 seen_group_sets.add(key)
-                duplicate_excess_count += len(ids) - 1
                 duplicate_groups.append({
                     "reason": "Identical normalized preconditions, steps, and test_data (White-Box / Black-Box overlap)",
                     "duplicate_ids": ids,
@@ -486,17 +499,20 @@ def validate_greybox_path_coverage(
                     "test_data_preview": d_val[:60],
                 })
 
-    for (n_val, s_val), ids in sig_name_steps.items():
-        if len(ids) > 1:
+    for (n_val, _s_val), pairs in sig_name_steps.items():
+        if len(pairs) > 1:
+            ids = [tc_id for _, tc_id in pairs]
             key = tuple(sorted(ids))
+            redundant_indices.update(row_idx for row_idx, _ in pairs[1:])
             if key not in seen_group_sets:
                 seen_group_sets.add(key)
-                duplicate_excess_count += len(ids) - 1
                 duplicate_groups.append({
                     "reason": "Identical normalized name and steps",
                     "duplicate_ids": ids,
                     "name_preview": n_val[:80],
                 })
+
+    duplicate_excess_count = len(redundant_indices)
 
     if duplicate_groups:
         violations.append({
@@ -547,6 +563,7 @@ def validate_greybox_path_coverage(
             "connected_components": graph["connected_components"],
             "cyclomatic_complexity": vg,
             "decision_nodes": graph["decision_nodes"],
+            "paths_truncated": bool(graph.get("paths_truncated", False)),
         },
         "path_coverage": {
             "total_enumerated_paths": len(enumerated_paths),

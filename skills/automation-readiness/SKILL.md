@@ -15,7 +15,7 @@ description: Ingests approved Excel workbooks, validates schema, and filters Aut
      `qa-agent state approve --workbook <approved_workbook.xlsx> --by human`
    * Any post-approval workbook edit triggers a hash mismatch and blocks transition.
 2. **Ingest & Validate Workbook:**
-   * Run `qa-agent read-approved <approved_workbook.xlsx> --ready-only -o approved-ready.json` (writes full ready cases to disk and prints a bounded summary; use `--id <TC_ID>` to inspect one case).
+   * Run `qa-agent read-approved <approved_workbook.xlsx> --ready-only -o approved-ready.json --compact` (writes compact ready cases to disk and prints a bounded summary; use `--id <TC_ID> --compact` to inspect one case).
    * Verify `Test Cases` sheet has required columns (`Test Case ID`, `Module`, `Test Case Name`, `Preconditions`, `Test Data`, `Test Steps`, `Expected Result`, `Severity`, `Automation Ready`).
 3. **Strict Filter (Zero Tampering):**
    * Select ONLY rows with `Automation Ready = Yes` (or `Có`/`True`/`1`).

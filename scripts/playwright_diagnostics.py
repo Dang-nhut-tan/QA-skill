@@ -12,27 +12,49 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Union
 
 SENSITIVE_PARAM_PATTERN = re.compile(
-    r'([?&](?:token|key|secret|auth|session|password|access_token|code)=)[^&#\s]+',
+    r'([?&](?:token|key|secret|auth|session|password|access_token|refresh_token|code|api_key|apikey)=)[^&#\s]+',
     re.IGNORECASE
 )
+_BEARER_PATTERN = re.compile(r'(\bBearer\s+)[A-Za-z0-9\-._~+/]+=*', re.IGNORECASE)
+_BASIC_AUTH_URL_PATTERN = re.compile(r'(https?://)[^:@/\s]+:[^@/\s]+@', re.IGNORECASE)
+_KNOWN_TOKEN_PATTERN = re.compile(r'\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|sk_(?:live|test)_[A-Za-z0-9]{8,}|AKIA[0-9A-Z]{16})\b')
+_SENSITIVE_HEADER_KEYS = frozenset({
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "x-api-key",
+    "x-auth-token",
+    "x-access-token",
+    "token",
+})
+
+
+def _redact_sensitive_text(text: str) -> str:
+    """Masks query params, Bearer tokens, common API tokens, and basic-auth URL credentials."""
+    if not isinstance(text, str):
+        return ""
+    masked = SENSITIVE_PARAM_PATTERN.sub(r'\1***REDACTED***', text)
+    masked = _BEARER_PATTERN.sub(r'\1***REDACTED***', masked)
+    masked = _BASIC_AUTH_URL_PATTERN.sub(r'\1***REDACTED***@', masked)
+    masked = _KNOWN_TOKEN_PATTERN.sub('***REDACTED***', masked)
+    return masked
 
 
 def redact_url(url: str) -> str:
-    """Masks query parameter secrets in URLs."""
-    if not isinstance(url, str):
-        return ""
-    return SENSITIVE_PARAM_PATTERN.sub(r'\1***REDACTED***', url)
+    """Masks query parameter and basic-auth secrets in URLs."""
+    return _redact_sensitive_text(url)
 
 
 def redact_headers(headers: Dict[str, str]) -> Dict[str, str]:
-    """Redacts authorization and cookie headers."""
+    """Redacts authorization, proxy-auth, token, and cookie headers."""
     redacted = {}
     for k, v in headers.items():
         k_lower = k.lower()
-        if k_lower in ("authorization", "cookie", "set-cookie", "x-api-key", "token"):
+        if k_lower in _SENSITIVE_HEADER_KEYS:
             redacted[k] = "***REDACTED***"
         else:
-            redacted[k] = SENSITIVE_PARAM_PATTERN.sub(r'\1***REDACTED***', str(v))
+            redacted[k] = _redact_sensitive_text(str(v))
     return redacted
 
 
@@ -53,17 +75,21 @@ def filter_diagnostics(events: List[Dict[str, Any]]) -> Dict[str, Any]:
     for ev in events:
         ev_type = ev.get("event")
         if ev_type == "console":
-            msg_type = ev.get("type", "").lower()
+            msg_type = str(ev.get("type", "")).lower()
             text = str(ev.get("text", ""))
             if msg_type == "error":
-                console_errors.append(SENSITIVE_PARAM_PATTERN.sub(r'\1***REDACTED***', text))
+                console_errors.append(_redact_sensitive_text(text))
             else:
                 discarded_count += 1
         elif ev_type == "pageerror":
             err_msg = str(ev.get("message", ""))
-            page_errors.append(SENSITIVE_PARAM_PATTERN.sub(r'\1***REDACTED***', err_msg))
+            page_errors.append(_redact_sensitive_text(err_msg))
         elif ev_type == "response":
-            status = int(ev.get("status", 200))
+            raw_status = ev.get("status", 200)
+            try:
+                status = int(raw_status) if raw_status is not None else 200
+            except (ValueError, TypeError):
+                status = 200
             if status >= 400:
                 raw_url = str(ev.get("url", ""))
                 method = str(ev.get("method", "GET")).upper()

@@ -206,3 +206,118 @@ def test_eval_learn_and_discover_json_compact(tmp_path):
     assert "full_source" in pctx
     assert "implementation" not in pctx
     assert "signature" not in pctx
+
+
+def test_g3_compact_outputs_batch_discover_learn_id_and_ci_template(tmp_path):
+    import yaml
+    from scripts.learn_manager import propose_learning
+    from scripts.read_approved_testcases import parse_approved_workbook
+
+    # 1. read-approved: desanitize ID/Severity/Req/Status & --compact on -o / --id
+    xlsx = tmp_path / "approved_formula.xlsx"
+    export_to_excel(
+        {
+            "summary": {"module_name": "Checkout"},
+            "testcases": [
+                {
+                    "id": "=TC-CHK-001",
+                    "module": "Checkout",
+                    "name": "Submit cart",
+                    "preconditions": "Ready",
+                    "test_data": "item=1",
+                    "steps": "1. Click",
+                    "expected_result": "OK",
+                    "severity": "=Critical",
+                    "automation_ready": "Yes",
+                    "automation_blocker": "",
+                    "requirement_ref": "+REQ-01",
+                    "notes": "",
+                    "status": "=Pending",
+                }
+            ],
+            "gaps": [],
+        },
+        xlsx,
+    )
+    parsed_wb = parse_approved_workbook(xlsx)
+    assert parsed_wb["success"] is True
+    tc_row = parsed_wb["ready_testcases"][0]
+    assert tc_row["id"] == "=TC-CHK-001"
+    assert tc_row["severity"] == "=Critical"
+    assert tc_row["requirement_ref"] == "+REQ-01"
+    assert tc_row["status"] == "=Pending"
+
+    ready_out = tmp_path / "ready-compact.json"
+    ro_proc = _run_cli("read-approved", str(xlsx), "--ready-only", "--compact", "-o", str(ready_out))
+    assert ro_proc.returncode == 0
+    ro_text = ready_out.read_text(encoding="utf-8")
+    assert "\n" not in ro_text.strip()
+    ro_obj = json.loads(ro_text)
+    assert "row_number" not in ro_obj["ready_testcases"][0]
+    assert "notes" not in ro_obj["ready_testcases"][0]
+
+    id_proc = _run_cli("read-approved", str(xlsx), "--id", "=TC-CHK-001", "--compact")
+    assert id_proc.returncode == 0
+    assert "\n" not in id_proc.stdout.strip()
+    assert "row_number" not in json.loads(id_proc.stdout)
+
+    # 2. discover: single-process --actions batch + --compact -o
+    fixture_repo = PROJECT_ROOT / "tests" / "fixtures" / "golden-sample-project"
+    batch_proc = _run_cli("discover", "--actions", "submitOrder,createOrder", "--repo", str(fixture_repo), "--json", "--compact")
+    assert batch_proc.returncode == 0
+    assert "\n" not in batch_proc.stdout.strip()
+    batch_obj = json.loads(batch_proc.stdout)
+    assert batch_obj["batch"] is True
+    assert batch_obj["count"] == 2
+
+    disc_out = tmp_path / "disc-compact.json"
+    disc_o_proc = _run_cli("discover", "submitOrder", "--repo", str(fixture_repo), "--compact", "-o", str(disc_out))
+    assert disc_o_proc.returncode == 0
+    assert "\n" not in disc_out.read_text(encoding="utf-8").strip()
+
+    # 3. state validate --json --compact
+    st_dir = tmp_path / "st"
+    st_dir.mkdir()
+    mgr = WorkflowStateManager(str(st_dir), module_name="Orders")
+    mgr.init_state("Orders", {"root": str(st_dir)}, execution_mode="standard")
+    st_val = subprocess.run(
+        [sys.executable, "-B", str(PROJECT_ROOT / "scripts" / "cli.py"), "state", "validate", "--json", "--compact", "--module", "Orders"],
+        cwd=str(st_dir),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert st_val.returncode == 0
+    assert "\n" not in st_val.stdout.strip()
+    st_json = json.loads(st_val.stdout)
+    assert st_json["valid"] is True
+    assert "missing_documents" not in st_json
+
+    # 4. learn_manager avoids LRN-008 collision when LRN-015 exists
+    learn_root = tmp_path / "learn-proj"
+    (learn_root / ".agent" / "skills").mkdir(parents=True)
+    (learn_root / ".agent" / "references").mkdir(parents=True)
+    (learn_root / ".agent" / "references" / "project-learnings.json").write_text(
+        json.dumps({"proposals": [], "applied": [{"id": "LRN-015", "title": "Existing"}], "_version": 1}),
+        encoding="utf-8",
+    )
+    prop = propose_learning(
+        "New rule",
+        "Issue",
+        "Cause",
+        "Solution",
+        "playwright-investigation",
+        project_root=str(learn_root),
+    )
+    assert prop["id"] == "LRN-016"
+
+    # 5. export-testcases --schema omits dead question_for_ba
+    exp_schema = _run_cli("export-testcases", "--schema", "--compact")
+    assert exp_schema.returncode == 0
+    assert "question_for_ba" not in exp_schema.stdout
+
+    # 6. CI template checks package.json before setup-node and uses QA_AGENT_REF
+    ci_text = (PROJECT_ROOT / "templates" / "github-actions-playwright.yml").read_text(encoding="utf-8")
+    assert isinstance(yaml.safe_load(ci_text), dict)
+    assert ci_text.index("id: check_pw") < ci_text.index("uses: actions/setup-node@v4")
+    assert "QA_AGENT_REF" in ci_text

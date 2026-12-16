@@ -1,6 +1,6 @@
-# AI Coding Quality Gate — 18 Rules Reference
+# AI Coding Quality Gate — Rules Reference
 
-Enforced by `qa-agent quality-gate <files>` (`scripts/quality_gate.py`) across 5 groups.
+Enforced by `qa-agent quality-gate <files>` (`scripts/quality_gate.py`) across 5 groups (`BLOCK` rules are non-disableable except opt-in `PW-006`).
 
 ## Group A: Playwright Testing Standards (`PW-001` to `PW-006`)
 | Rule | Level | Violation Trigger | Remediation |
@@ -25,17 +25,23 @@ Enforced by `qa-agent quality-gate <files>` (`scripts/quality_gate.py`) across 5
 | **PY-002** `MUTABLE_DEFAULT_ARG_VIOLATION` | BLOCK | Mutable defaults (`def fn(x=[], y={}):`) | Default to `None` and initialize inside body. |
 | **PY-003** `UNSAFE_EVAL_VIOLATION` | BLOCK | `eval()` or `exec()` (non-disableable) | Use `ast.literal_eval()` or static dispatch tables. |
 
-## Group D: Architectural Boundaries (`ARCH-001`, `ARCH-002`)
+## Group D: Architectural, I/O & Stability Rules (`ARCH-001`, `ARCH-002`, `IO-001`, `PERF-001`, `C2-001`, `C3-001`)
 | Rule | Level | Violation Trigger | Remediation |
 | :--- | :---: | :--- | :--- |
 | **ARCH-001** `IMPORT_BOUNDARY_VIOLATION` | BLOCK | `scripts/` importing from `tests/` | Keep production scripts decoupled; move shared helpers to `scripts/`. |
 | **ARCH-002** `FRAMEWORK_UTILITY_REUSE_WARNING` | WARN | Ad-hoc polling/sleep loops or naive file locks | Reuse `expect.poll()` or `WorkflowStateManager`/`StateFileLock`. |
+| **IO-001** `FILE_READ_ERROR` | BLOCK | Target file unreadable or invalid permissions | Ensure UTF-8 readable file path exists. |
+| **PERF-001** `EXCESSIVE_CONCURRENCY_VIOLATION` | BLOCK | Concurrent request burst exceeding cap (≤ 5) | Cap concurrent API/Playwright promises to ≤ 5 per batch. |
+| **C2-001** `COLLISION_DATA_VIOLATION` | BLOCK | Static hardcoded test user/entity identifiers | Generate dynamic IDs (`'qa_' + Date.now()`). |
+| **C3-001** `SELECTOR_SYNTAX_VIOLATION` | BLOCK | Raw `attribute=value` selector missing `[...]` brackets | Wrap attribute selectors as `[role="..."]`. |
 
-## Group E: QA Workflow Contracts (`QA-001` to `QA-005`)
+## Group E: QA Workflow Contracts (`QA-001` to `QA-006`)
 | Rule | Level | Violation Trigger | Remediation |
 | :--- | :---: | :--- | :--- |
-| **QA-001** `NO_FALSE_PASS_VIOLATION` | BLOCK | `COMPLETED` marked with failing tests or missing artifacts | Advance only after exit `0` + verified evidence on disk. |
+| **QA-001** `NO_FALSE_PASS_VIOLATION` | BLOCK | `COMPLETED` marked with failing/timed-out/empty runs or missing artifacts | Advance only after exit `0` + verified evidence on disk. |
 | **QA-002** `UNVERIFIED_BUG_VIOLATION` | BLOCK | Gap marked `CONFIRMED` without annotated `evidence/` screenshots or live API proof in `<module>-gaps.md` | Attach empirical Step 3 proof before confirming. |
 | **QA-003** `UNVERIFIED_GUARD_VIOLATION` | BLOCK | Guard marked active without defensive execution proof | Record observed AST + live UI/API guard proof. |
 | **QA-004** `APPROVAL_GATE_VIOLATION` | BLOCK | Entering `AUTOMATION_IMPLEMENTATION` without valid human approval + SHA-256 match | Complete Human Gate 2 (`qa-agent state approve`). |
+| **QA-005** `PRODUCTION_SAFETY_VIOLATION` | BLOCK | Unauthorized automated mutation against Production tier | Block mutations on Production URLs (`check_mutation_allowed`). |
+| **QA-006** `MISSING_ASSERTION_VIOLATION` | BLOCK | `test(...)` block with zero active assertions | Add explicit web-first assertions (`await expect(...).toBeVisible()`). |
 | **QA-005** `PRODUCTION_SAFETY_VIOLATION` | BLOCK | Mutating requests (`POST`/`PUT`/`DELETE`) against production or concurrency > 5 | Allowlist `local`/`test`/`staging` only; cap concurrency ≤ 5. |

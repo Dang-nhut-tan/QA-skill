@@ -393,6 +393,7 @@ class FastTrackQAAuditor:
         """
         total_start = time.perf_counter()
         self._audit_start = total_start
+        self._budget_exceeded = False
         self._full_source = ""
         self._target_symbol = target_symbol
         self._repro_spec_map = dict(repro_spec_map or {})
@@ -736,7 +737,8 @@ class FastTrackQAAuditor:
             re.IGNORECASE,
         )
         if async_ctx:
-            recovery_match = re.search(r'(?:\b(?:catch|finally)\b|\.catch\s*\()', scoped_source)
+            non_empty_catch_source = re.sub(r'catch\s*(?:\([^)]*\))?\s*\{\s*(?://[^\n]*\s*)?\}', '', scoped_source)
+            recovery_match = re.search(r'(?:\b(?:catch|finally)\b|\.catch\s*\()', non_empty_catch_source)
             if not recovery_match:
                 abs_offset = scope_offset + async_ctx.start()
                 findings.append(self._build_finding(
@@ -1026,9 +1028,12 @@ class FastTrackQAAuditor:
                 capture_output=True,
                 text=True,
                 cwd=str(run_cwd),
-                timeout=max(5, timeout_sec),
+                timeout=max(1, min(timeout_sec, 25)),
                 stdin=subprocess.DEVNULL,
             )
+            combined_out = (res.stdout or "") + "\n" + (res.stderr or "")
+            if res.returncode == 0 and re.search(r"\b0 passed\b|no tests found", combined_out, re.IGNORECASE):
+                return -2, spec_arg
             return res.returncode, spec_arg
         except (OSError, subprocess.SubprocessError) as exc:
             logger.warning("Playwright execution error for %s: %s", spec_arg, exc)
@@ -1051,14 +1056,20 @@ class FastTrackQAAuditor:
 
         self.state_mgr.transition("RUNTIME_INVESTIGATION", note="Empirically verifying high-risk friction hypotheses")
 
-        high_risk_items = [
-            f
-            for f in self.findings
-            if f.get("risk_level") == "High" and f.get("verification_status") == "SUSPECTED"
-        ]
+        risk_rank = {"High": 0, "Medium": 1}
+        high_risk_items = sorted(
+            [
+                f
+                for f in self.findings
+                if f.get("risk_level") in ("High", "Medium") and f.get("verification_status") == "SUSPECTED"
+            ],
+            key=lambda item: risk_rank.get(str(item.get("risk_level")), 2),
+        )
 
         remaining = self.timeout_budget_sec - (time.perf_counter() - self._audit_start)
         if remaining <= 0.1:
+            if high_risk_items:
+                self._budget_exceeded = True
             for item in high_risk_items:
                 item["verification_status"] = "NOT_VERIFIED"
                 item["evidence"] += " (Vượt ngân sách thời gian — timeout budget exceeded; chưa chạy kiểm chứng thực tế.)"
@@ -1068,6 +1079,7 @@ class FastTrackQAAuditor:
         for item in high_risk_items[:2]:
             remaining = self.timeout_budget_sec - (time.perf_counter() - self._audit_start)
             if remaining <= 0.5:
+                self._budget_exceeded = True
                 item["verification_status"] = "NOT_VERIFIED"
                 item["evidence"] += " (Vượt ngân sách thời gian — timeout budget exceeded.)"
                 continue
@@ -1089,6 +1101,12 @@ class FastTrackQAAuditor:
                 item["verification_status"] = "NOT_VERIFIED"
                 item["evidence_type"] = "RUNTIME"
                 item["evidence_source"] = spec_rel
+                if exit_code == -2:
+                    item["evidence"] = f"Playwright CLI `{spec_rel}` không có test thực thi (0 passed / skipped) — chưa thể xác nhận lỗi."
+                elif exit_code is None:
+                    item["evidence"] = f"Playwright CLI `{spec_rel}` lỗi thực thi hoặc quá thời gian (timeout)."
+                else:
+                    item["evidence"] = f"Playwright CLI trả về exit code {exit_code} qua `{spec_rel}` — chưa xác nhận được lỗi."
 
     # --------------------------------------------------------------------------
     # Step 4: Executive QA Flash Report
@@ -1228,10 +1246,13 @@ class FastTrackQAAuditor:
         except OSError as ex:
             logger.warning("Could not persist report file to disk: %s", ex)
 
-        # Only transition to COMPLETED if not already BLOCKED or DISCOVERY_INCOMPLETE
+        # Only transition to COMPLETED if not already BLOCKED, DISCOVERY_INCOMPLETE, or budget-exhausted
         current_st = self.state_mgr.get_field("current_state")
         if current_st not in ("BLOCKED", "DISCOVERY_INCOMPLETE"):
-            self.state_mgr.transition("COMPLETED", note="Fast-Track QA Audit completed with executive report")
+            if getattr(self, "_budget_exceeded", False):
+                self.state_mgr.transition("BLOCKED", note="Fast-Track QA Audit paused: timeout budget exceeded before live verification completed")
+            else:
+                self.state_mgr.transition("COMPLETED", note="Fast-Track QA Audit completed with executive report")
 
 
 def _safe_print(text: str, stream: Optional[Any] = None) -> None:

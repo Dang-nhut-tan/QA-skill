@@ -32,9 +32,10 @@ description: Verifies backend/API gaps via direct HTTP calls and embeds sanitize
 1. **Production Safety Gate:** Auto-mutate ONLY allowlisted environments (`localhost`, `127.0.0.1`, `*.test`, `*.local`, `dev.*`, `staging.*`, `uat.*`); **HALT** and request confirmation for Production. Cap concurrency at **≤ 5 concurrent requests**. Prefix test entities with `[QA-TEST]` or `qa_<timestamp>_<uuid>`. Mask credentials (`Bearer [REDACTED]`, cookies, PII) in all logs/reports.
 2. **Execute Live Probe & Record Proof:** For each `GAP-xxx`, run direct HTTP probe (`fetch` / `curl` / ephemeral Playwright `APIRequestContext` deleted right after — no standalone Step 3 repro `.spec.ts`). Save full sanitized JSON to `scratch/api-response-<id>.json` and embed method, redacted endpoint, payload, status, latency (ms), and key snippet under `### N. GAP-xxx` in `<module>-gaps.md` (attach 2–3 Step 3A `evidence/` screenshots if UI-visible). Never fabricate responses.
 3. **Teardown & Probe Cleanup:** Delete every `[QA-TEST]` record via cleanup/rollback and remove temporary probe scripts after capturing sanitized proof.
-4. **False Alarm Rollback Protocol:** When a live probe proves the backend rejects invalid/unauthorized requests (`400`/`403`/`422`): clean up temp probes, remove the suspected `GAP-xxx`, document it under `## 2. Verified Security Guards (GUARD-API-xxx, PASS)` in `<module>-gaps.md` with HTTP status + sanitized proof, and sync `.qa-state.json`.
+4. **False Alarm Rollback Protocol:** When a live probe proves the backend rejects invalid/unauthorized requests (`400`/`401`/`403`/`409`/`422`): clean up temp probes, remove the suspected `GAP-xxx`, document it under `## 2. Verified Security Guards (GUARD-API-xxx, PASS)` in `<module>-gaps.md` with HTTP status + sanitized proof, and sync `.qa-state.json`.
 
 ## 5. State Transition
+*(If UI gaps still require Step 3A verification, transition via `qa-agent state transition RUNTIME_INVESTIGATION`; otherwise advance to testcase design:)*
 ```bash
 qa-agent state step-complete TESTCASE_GENERATION --artifact gap_analysis=<module-name>-gaps.md "API gaps verified with live HTTP proof embedded in gaps report. Advancing to testcase design."
 ```

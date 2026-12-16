@@ -59,13 +59,18 @@ def verify_and_fix_report_images(
                 clean_rel = raw_path.split("?")[0].split("#")[0].strip().replace("\\", "/")
                 test_rel = clean_rel[2:] if clean_rel.startswith("./") else (clean_rel[1:] if clean_rel.startswith("/") else clean_rel)
 
-                candidate_p1 = (project_root / test_rel).resolve()
-                candidate_p2 = (report_path.parent / test_rel).resolve()
+                root_resolved = project_root.resolve()
+                report_dir_resolved = report_path.parent.resolve()
+                candidate_p1 = (root_resolved / test_rel).resolve()
+                candidate_p2 = (report_dir_resolved / test_rel).resolve()
+
+                p1_safe = candidate_p1.is_relative_to(root_resolved) and not Path(raw_path).is_absolute()
+                p2_safe = candidate_p2.is_relative_to(report_dir_resolved) and not Path(raw_path).is_absolute()
 
                 actual_file = None
-                if candidate_p1.is_file() and candidate_p1.stat().st_size > 0:
+                if p1_safe and candidate_p1.is_file() and candidate_p1.stat().st_size > 0:
                     actual_file = candidate_p1
-                elif candidate_p2.is_file() and candidate_p2.stat().st_size > 0:
+                elif p2_safe and candidate_p2.is_file() and candidate_p2.stat().st_size > 0:
                     actual_file = candidate_p2
 
                 if not actual_file:

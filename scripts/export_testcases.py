@@ -193,7 +193,7 @@ def auto_fit_rows_and_view(
                 max_lines = cell_lines
         ws.row_dimensions[r].height = max(min_height, max_lines * line_height + padding)
 
-def export_to_excel(data: Dict[str, Any], output_path: Path):
+def export_to_excel(data: Dict[str, Any], output_path: Path, strict_traceability: bool = False):
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
 
@@ -379,11 +379,21 @@ def export_to_excel(data: Dict[str, Any], output_path: Path):
     critical_count = sum(1 for t in testcases if any(x in str(t.get("severity", "")).lower() for x in ["critical", "blocker", "chặn"]))
     major_count = sum(1 for t in testcases if any(x in str(t.get("severity", "")).lower() for x in ["major", "sai"]))
     minor_count = sum(1 for t in testcases if any(x in str(t.get("severity", "")).lower() for x in ["minor", "nhỏ"]))
-    ready_count = sum(1 for t in testcases if str(t.get("automation_ready", "")).strip().lower() == "yes")
+    ready_count = sum(1 for t in testcases if str(t.get("automation_ready", "")).strip().lower() in ("yes", "có"))
     not_ready_count = len(testcases) - ready_count
 
     if validate_traceability:
         t_audit = validate_traceability(data)
+        if not t_audit.get("valid", True):
+            tm = t_audit.get("metrics", {})
+            msg = (
+                f"Traceability audit failed (orphan_reqs={tm.get('orphan_requirements_count', 0)}, "
+                f"orphan_tcs={tm.get('orphan_testcases_count', 0)}, "
+                f"duplicates={tm.get('duplicate_groups_count', 0)})"
+            )
+            if strict_traceability:
+                raise ValueError(msg)
+            print(f"[WARN] {msg}")
     else:
         t_audit = {"metrics": {}, "orphan_requirements": [], "orphan_testcases": [], "duplicate_groups": []}
     t_metrics = t_audit.get("metrics", {})
@@ -512,9 +522,8 @@ def build_template(output_path: Path):
                 "uncertainty": "Specification states a 15-minute idle session timeout, but codebase configures a 24-hour JWT refresh token without active sliding revocation",
                 "ux_impact": "Users receive no idle timeout warning dialog; sessions may abruptly terminate mid-transaction or remain unexpectedly active on shared workstations",
                 "future_risk": "Unauthorized access risk on shared enterprise terminals; token invalidation race conditions during multi-device sign-out",
-                "question_for_ba": "Should the system enforce strict 15-minute idle expiration or maintain extended 24-hour persistent sessions?",
                 "suggested_options": "A) 15-minute idle timeout with 60-second warning modal (Enterprise High Security)\nB) 24-hour persistent session with sliding refresh (Standard SaaS Convenience)",
-                "status": "Clarified"
+                "status": "Answered"
             }
         ]
     }
@@ -527,6 +536,9 @@ def print_export_schema(compact: bool = False):
             "module_name": "Đăng nhập",
             "environment_assumptions": "Môi trường Staging / Local"
         },
+        "requirements": [
+            "REQ-AUTH-01"
+        ],
         "testcases": [
             {
                 "id": "TC-AUTH-001",
@@ -553,9 +565,8 @@ def print_export_schema(compact: bool = False):
                 "uncertainty": "Chưa giới hạn số lần nhập sai mật khẩu liên tiếp",
                 "ux_impact": "Người dùng không nhận cảnh báo khi tài khoản bị dò mật khẩu",
                 "future_risk": "Nguy cơ bị tấn công dò mật khẩu tự động (brute-force)",
-                "question_for_ba": "Có cần tạm khóa tài khoản sau 5 lần nhập sai liên tiếp không?",
                 "suggested_options": "A) Tạm khóa 15 phút\nB) Bật xác minh bổ sung",
-                "status": "Clarified"
+                "status": "Answered"
             }
         ]
     }
@@ -591,8 +602,17 @@ if __name__ == "__main__":
         print("       python export_testcases.py --schema")
         sys.exit(1)
     else:
-        in_file = Path(sys.argv[1])
-        out_file = Path(sys.argv[2])
+        raw_args = [a for a in sys.argv[1:] if a != "--strict-traceability"]
+        strict_mode = "--strict-traceability" in sys.argv[1:]
+        if len(raw_args) < 2:
+            print("Usage: python export_testcases.py <input_data.json> <output_workbook.xlsx> [--strict-traceability]")
+            sys.exit(1)
+        in_file = Path(raw_args[0])
+        out_file = Path(raw_args[1])
         with open(in_file, "r", encoding="utf-8") as f:
             payload = json.load(f)
-        export_to_excel(payload, out_file)
+        try:
+            export_to_excel(payload, out_file, strict_traceability=strict_mode)
+        except ValueError as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            sys.exit(1)

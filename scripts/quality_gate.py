@@ -81,21 +81,36 @@ def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
 
     # Rule QA-001: No False PASS
     if current_state == "COMPLETED":
-        # 1. Any failed test run invalidates COMPLETED
+        # 1. Any failed/timeout/error/empty test run invalidates COMPLETED
         test_runs = data.get("test_runs", [])
+        has_valid_passed_run = False
         for run in test_runs:
-            if run.get("status") == "FAILED" or run.get("exit_code", 0) != 0:
+            if not isinstance(run, dict) or (run.get("status") is None and run.get("exit_code") is None):
                 violations.append(LintViolation(
                     1,
                     "NO_FALSE_PASS_VIOLATION",
-                    f"State marked COMPLETED but test run '{run.get('test_id', 'unknown')}' failed with exit code {run.get('exit_code')}.",
+                    "State marked COMPLETED contains an empty or malformed entry in test_runs without status or exit_code.",
+                    severity="BLOCK",
+                    rule_id="QA-001",
+                    remediation="Record explicit status ('PASSED'/'FAILED') and exit_code for every test run."
+                ))
+                continue
+            status_val = str(run.get("status") or "").strip().upper()
+            exit_code = run.get("exit_code")
+            if status_val in ("FAILED", "TIMEOUT", "ERROR", "BLOCKED") or (exit_code is not None and exit_code != 0):
+                violations.append(LintViolation(
+                    1,
+                    "NO_FALSE_PASS_VIOLATION",
+                    f"State marked COMPLETED but test run '{run.get('test_id', 'unknown')}' failed (status={status_val or 'N/A'}, exit_code={exit_code}).",
                     severity="BLOCK",
                     rule_id="QA-001",
                     remediation="Resolve test failure or record state as BLOCKED/FAILED."
                 ))
-        # 2. Must possess valid execution evidence artifact
+            elif status_val == "PASSED" or exit_code == 0:
+                has_valid_passed_run = True
+        # 2. Must possess valid execution evidence artifact or passing run
         has_evidence = any(
-            k in artifacts and artifacts[k]
+            isinstance(artifacts.get(k), str) and bool(artifacts[k].strip())
             for k in [
                 "approved_excel",
                 "test_summary",
@@ -105,7 +120,7 @@ def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
                 "test_execution_report",
             ]
         )
-        if not has_evidence and not test_runs:
+        if not has_evidence and not has_valid_passed_run:
             violations.append(LintViolation(
                 1,
                 "NO_FALSE_PASS_VIOLATION",
@@ -146,33 +161,24 @@ def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
                 ))
 
     # Rule QA-004: Approval Gate Protection
-    if current_state in ["AUTOMATION_IMPLEMENTATION", "AUTOMATION_EXECUTION"] or ("AUTOMATION_IMPLEMENTATION" in completed_steps):
+    requires_gate2 = (
+        current_state in ("AUTOMATION_IMPLEMENTATION", "AUTOMATION_EXECUTION")
+        or ("AUTOMATION_IMPLEMENTATION" in completed_steps)
+        or ("AUTOMATION_EXECUTION" in completed_steps)
+    )
+    if requires_gate2:
         has_approval = False
         approval_obj = data.get("approval")
-        if isinstance(approval_obj, dict) and approval_obj.get("approved") is True and (
-            approval_obj.get("token")
-            or (approval_obj.get("approved_by") == "human" and approval_obj.get("artifact_hash"))
-        ):
-            has_approval = True
-        elif data.get("approval_token"):
-            has_approval = True
-        else:
-            for entry in history:
-                if entry.get("to_state") == "AUTOMATION_IMPLEMENTATION":
-                    meta = entry.get("metadata") or {}
-                    if entry.get("approval_token") or meta.get("approval_token"):
-                        has_approval = True
-                        break
-                    note_lower = entry.get("note", "").lower()
-                    negations = ["without", "bypass", "no ", "not ", "unapproved", "pending", "rejected", "denied", "skip", "override"]
-                    if ("approved" in note_lower or "approval" in note_lower) and not any(neg in note_lower for neg in negations):
-                        has_approval = True
-                        break
+        if isinstance(approval_obj, dict) and approval_obj.get("approved") is True:
+            approved_by = str(approval_obj.get("approved_by", "")).strip().lower()
+            artifact_hash = str(approval_obj.get("artifact_hash", "")).strip()
+            if approved_by == "human" and artifact_hash and artifact_hash != "***REDACTED***":
+                has_approval = True
         if not has_approval:
             violations.append(LintViolation(
                 1,
                 "APPROVAL_GATE_VIOLATION",
-                "Automation implementation executed without required human approval token.",
+                "Automation implementation executed without required human approval and SHA-256 artifact hash.",
                 severity="BLOCK",
                 rule_id="QA-004",
                 remediation="Obtain explicit user approval at Step 5 Human Gate before automation."
@@ -249,7 +255,7 @@ def run_quality_gate(
     }
 
     files_to_check: List[Path] = []
-    if target_paths:
+    if target_paths is not None:
         for p in target_paths:
             if p.is_file():
                 files_to_check.append(p)
@@ -411,30 +417,32 @@ def main() -> int:
     args = parser.parse_args()
 
     ws_root = get_workspace_root()
-    targets: List[Path] = []
+    targets: Optional[List[Path]] = None
     if args.staged:
-        targets.extend(get_git_files("staged", workspace_root=ws_root))
-        if not targets:
+        staged_targets = get_git_files("staged", workspace_root=ws_root)
+        if not staged_targets and not args.check_state:
             if args.json:
                 empty_payload = {"status": "PASS", "total_files": 0, "block_count": 0, "warning_count": 0, "results": {}}
                 print(json.dumps(empty_payload, separators=(",", ":") if args.compact else None))
             else:
                 print("[SUCCESS] Quality Gate APPROVED: 0 staged files to audit.")
             return 0
+        targets = staged_targets
     elif args.git_diff:
-        targets.extend(get_git_files("diff", workspace_root=ws_root))
-        if not targets:
+        diff_targets = get_git_files("diff", workspace_root=ws_root)
+        if not diff_targets and not args.check_state:
             if args.json:
                 empty_payload = {"status": "PASS", "total_files": 0, "block_count": 0, "warning_count": 0, "results": {}}
                 print(json.dumps(empty_payload, separators=(",", ":") if args.compact else None))
             else:
                 print("[SUCCESS] Quality Gate APPROVED: 0 changed files to audit.")
             return 0
+        targets = diff_targets
     elif args.targets:
-        targets.extend([Path(t).resolve() for t in args.targets])
+        targets = [Path(t).resolve() for t in args.targets]
 
     exit_code, report = run_quality_gate(
-        target_paths=targets if targets else None,
+        target_paths=targets,
         check_state=args.check_state,
         strict=args.strict,
         workspace_root=ws_root,

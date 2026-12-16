@@ -94,7 +94,7 @@ def validate_traceability(data: Dict[str, Any]) -> Dict[str, Any]:
     }
     """
     testcases: List[Dict[str, Any]] = data.get("testcases", [])
-    declared_requirements: List[str] = data.get("requirements", [])
+    declared_requirements: List[Any] = data.get("requirements") or data.get("declared_requirements") or []
     
     # -------------------------------------------------------------
     # 1. Backward Traceability Check (Detect Orphan / Hallucinated Tests)
@@ -107,7 +107,10 @@ def validate_traceability(data: Dict[str, Any]) -> Dict[str, Any]:
         ref_raw = str(tc.get("requirement_ref", "") or "").strip()
         
         # An orphan test case has no requirement reference or placeholder only
-        if not ref_raw or ref_raw.lower() in ["n/a", "none", "null", "-", "chưa có", "unspecified"]:
+        if not ref_raw or ref_raw.lower() in [
+            "n/a", "none", "null", "-", "chưa có", "unspecified",
+            "todo", "tbd", "pending", "placeholder", "unknown",
+        ]:
             orphan_testcases.append({
                 "id": tc_id,
                 "name": tc.get("name", ""),
@@ -224,11 +227,14 @@ def validate_traceability(data: Dict[str, Any]) -> Dict[str, Any]:
     # 4. Compile Final Audit Metrics
     # -------------------------------------------------------------
     total_req_count = len(declared_requirements) if declared_requirements else len(covered_requirements)
-    coverage_rate = (len(covered_requirements) / total_req_count * 100) if total_req_count > 0 else 100.0
+    coverage_rate = (len(covered_requirements) / total_req_count * 100) if total_req_count > 0 else 0.0
+    warnings: List[str] = []
+    if not declared_requirements:
+        warnings.append("No explicit 'requirements' list declared; forward coverage unverified.")
     
     is_valid = (len(orphan_requirements) == 0 and len(orphan_testcases) == 0 and len(duplicate_groups) == 0)
     
-    return {
+    result_payload: Dict[str, Any] = {
         "valid": is_valid,
         "metrics": {
             "total_testcases": len(testcases),
@@ -244,6 +250,9 @@ def validate_traceability(data: Dict[str, Any]) -> Dict[str, Any]:
         "duplicate_groups": duplicate_groups,
         "covered_requirements": covered_requirements
     }
+    if warnings:
+        result_payload["warnings"] = warnings
+    return result_payload
 
 def print_report(audit_result: Dict[str, Any], compact: bool = False):
     m = audit_result["metrics"]

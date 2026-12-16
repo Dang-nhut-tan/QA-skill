@@ -61,8 +61,8 @@ ALLOWED_TRANSITIONS = {
     "DISCOVERY_INCOMPLETE": ["CONTEXT_DISCOVERY", "GAP_ANALYSIS", "BLOCKED"],
     "GAP_ANALYSIS": ["WAITING_FOR_REQUIREMENT_CLARIFICATION", "RUNTIME_INVESTIGATION", "API_INVESTIGATION", "BLOCKED"],
     "WAITING_FOR_REQUIREMENT_CLARIFICATION": ["CONTEXT_DISCOVERY", "GAP_ANALYSIS", "RUNTIME_INVESTIGATION", "API_INVESTIGATION", "TESTCASE_GENERATION", "TESTCASE_REVIEW", "BLOCKED"],
-    "RUNTIME_INVESTIGATION": ["TESTCASE_GENERATION", "GAP_ANALYSIS", "WAITING_FOR_REQUIREMENT_CLARIFICATION", "COMPLETED", "BLOCKED"],
-    "API_INVESTIGATION": ["TESTCASE_GENERATION", "GAP_ANALYSIS", "WAITING_FOR_REQUIREMENT_CLARIFICATION", "COMPLETED", "BLOCKED"],
+    "RUNTIME_INVESTIGATION": ["TESTCASE_GENERATION", "API_INVESTIGATION", "GAP_ANALYSIS", "WAITING_FOR_REQUIREMENT_CLARIFICATION", "COMPLETED", "BLOCKED"],
+    "API_INVESTIGATION": ["TESTCASE_GENERATION", "RUNTIME_INVESTIGATION", "GAP_ANALYSIS", "WAITING_FOR_REQUIREMENT_CLARIFICATION", "COMPLETED", "BLOCKED"],
     "TESTCASE_GENERATION": ["TESTCASE_REVIEW", "WAITING_FOR_APPROVED_TESTCASES", "GAP_ANALYSIS", "BLOCKED"],
     "TESTCASE_REVIEW": ["WAITING_FOR_APPROVED_TESTCASES", "TESTCASE_GENERATION", "BLOCKED"],
     "WAITING_FOR_APPROVED_TESTCASES": ["AUTOMATION_IMPLEMENTATION", "TESTCASE_GENERATION", "TESTCASE_REVIEW", "COMPLETED", "BLOCKED"],
@@ -193,7 +193,6 @@ def classify_environment(base_url: Optional[str], allowlist: Optional[Union[List
         is_explicitly_allowlisted
         or host_lower.endswith(".test")
         or any(lbl in TEST_EXACT_LABELS for lbl in labels)
-        or any(lbl.startswith("dev-") or lbl.endswith("-dev") for lbl in labels)
     ):
         return {"tier": "test", "base_url": base_url, "allowlist_verified": True}
     
@@ -210,11 +209,18 @@ def classify_environment(base_url: Optional[str], allowlist: Optional[Union[List
 PROTECTED_CONTROL_FIELDS = {
     "current_state",
     "approval",
+    "approval_token",
     "quality_gates",
     "environment",
     "environment.tier",
     "environment.allowlist_verified",
-    "history"
+    "history",
+    "completed_steps",
+    "test_runs",
+    "gaps",
+    "guards",
+    "pending_approval",
+    "execution_mode",
 }
 
 FORBIDDEN_SECRET_KEYS = {
@@ -597,7 +603,8 @@ class WorkflowStateManager:
         repo_info: Dict[str, Any], 
         docs: Optional[List[str]] = None,
         execution_mode: str = "standard",
-        base_url: Optional[str] = None
+        base_url: Optional[str] = None,
+        allowlist: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         if module_name:
             self.module_name = module_name
@@ -613,7 +620,7 @@ class WorkflowStateManager:
                     doc_hashes[str(p)] = h
 
         target_url = base_url or repo_info.get("base_url") or repo_info.get("staging_url")
-        env_info = classify_environment(target_url)
+        env_info = classify_environment(target_url, allowlist=allowlist)
 
         state = {
             "version": "1.0.0",
@@ -757,10 +764,38 @@ class WorkflowStateManager:
             if target_state not in allowed:
                 raise ValueError(f"FSM Transition Violation: Cannot transition from '{prev_state}' to '{target_state}'. Allowed states: {allowed}")
 
+        if enforce_fsm and state.get("execution_mode") == "critical" and prev_state == "INITIALIZED":
+            if target_state not in ("CONTEXT_DISCOVERY", "DISCOVERY_INCOMPLETE", "BLOCKED"):
+                raise ValueError(
+                    "Critical Mode FSM Guard: Must complete CONTEXT_DISCOVERY before advancing from INITIALIZED."
+                )
+
+        if enforce_fsm and prev_state == "BLOCKED" and target_state == "COMPLETED":
+            completed_set = set(state.get("completed_steps", []))
+            required_progress = {
+                "RUNTIME_INVESTIGATION",
+                "API_INVESTIGATION",
+                "WAITING_FOR_APPROVED_TESTCASES",
+                "AUTOMATION_IMPLEMENTATION",
+                "AUTOMATION_EXECUTION",
+            }
+            if not (completed_set & required_progress):
+                raise ValueError(
+                    "FSM Safety Guard: Cannot transition directly from BLOCKED to COMPLETED without completed investigation or execution steps."
+                )
+            if completed_set & {"AUTOMATION_IMPLEMENTATION", "AUTOMATION_EXECUTION"}:
+                is_valid, reason = validate_human_approval(state, self.workspace_root)
+                if not is_valid:
+                    raise ValueError(reason)
+
         if target_state == "AUTOMATION_IMPLEMENTATION":
             # If approval token was provided and no approval recorded yet, record it
-            if isinstance(approval_token, str) and approval_token.strip():
+            if isinstance(approval_token, str) and approval_token.strip() and approval_token.strip() != "***REDACTED***":
                 if "approval" not in state or state["approval"] is None:
+                    if prev_state != "WAITING_FOR_APPROVED_TESTCASES" and "WAITING_FOR_APPROVED_TESTCASES" not in state.get("completed_steps", []):
+                        raise ValueError(
+                            "Human Gate 2 Violation: Cannot authorize AUTOMATION_IMPLEMENTATION without reaching WAITING_FOR_APPROVED_TESTCASES."
+                        )
                     artifacts = state.get("artifacts", {})
                     workbook_value = artifacts.get("approved_excel") or artifacts.get("excel_testcases")
                     workbook_path = Path(workbook_value) if workbook_value else None
@@ -779,6 +814,11 @@ class WorkflowStateManager:
                 raise ValueError("Human Gate 2 requires a non-empty approval_token supplied by the approving user or a verified human approval object.")
 
             # Unified Human Gate validation
+            is_valid, reason = validate_human_approval(state, self.workspace_root)
+            if not is_valid:
+                raise ValueError(reason)
+
+        elif target_state == "AUTOMATION_EXECUTION":
             is_valid, reason = validate_human_approval(state, self.workspace_root)
             if not is_valid:
                 raise ValueError(reason)
@@ -902,7 +942,7 @@ class WorkflowStateManager:
         completed_steps = state.get("completed_steps", [])
         requires_automation_approval = (
             current_state in ("AUTOMATION_IMPLEMENTATION", "AUTOMATION_EXECUTION")
-            or (current_state == "COMPLETED" and "AUTOMATION_IMPLEMENTATION" in completed_steps)
+            or (current_state == "COMPLETED" and ("AUTOMATION_IMPLEMENTATION" in completed_steps or "AUTOMATION_EXECUTION" in completed_steps))
         )
         if requires_automation_approval:
             is_valid, reason = validate_human_approval(state, self.workspace_root)
@@ -1173,7 +1213,15 @@ if __name__ == "__main__":
     elif cmd == "validate":
         res = mgr.validate_integrity()
         if "--json" in clean_args:
-            print(json.dumps(res, indent=2))
+            if "--compact" in clean_args or "-c" in clean_args:
+                compact_res = dict(res)
+                if compact_res.get("valid"):
+                    for empty_key in ("missing_documents", "changed_documents"):
+                        if not compact_res.get(empty_key):
+                            compact_res.pop(empty_key, None)
+                print(json.dumps(compact_res, separators=(",", ":"), ensure_ascii=False))
+            else:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
             print(mgr.generate_resumption_card(res))
         if not res.get("valid"):

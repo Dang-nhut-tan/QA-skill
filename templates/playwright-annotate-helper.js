@@ -53,23 +53,39 @@ export async function captureAnnotatedScreenshot(page, locator, outputPath, opti
   fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
 
   await page.evaluate(
-    ({ overlayId, rect, borderColor, pad, calloutText, badgePlacement }) => {
+    ({ overlayId, rect, borderColor, pad, calloutText, badgePlacement, isFullPage }) => {
       const prev = document.getElementById(overlayId);
       if (prev) {
         prev.remove();
       }
 
+      const offsetX = isFullPage ? window.scrollX : 0;
+      const offsetY = isFullPage ? window.scrollY : 0;
+      const posMode = isFullPage ? 'absolute' : 'fixed';
+      const maxW = isFullPage ? document.documentElement.scrollWidth : window.innerWidth;
+      const maxH = isFullPage ? document.documentElement.scrollHeight : window.innerHeight;
+
       const root = document.createElement('div');
       root.id = overlayId;
-      root.style.position = 'fixed';
-      root.style.inset = '0';
+      root.style.position = posMode;
+      root.style.left = '0';
+      root.style.top = '0';
+      if (isFullPage) {
+        root.style.width = `${maxW}px`;
+        root.style.height = `${maxH}px`;
+      } else {
+        root.style.inset = '0';
+      }
       root.style.pointerEvents = 'none';
       root.style.zIndex = '2147483647';
 
+      const frameLeft = Math.max(0, rect.x + offsetX - pad);
+      const frameTop = Math.max(0, rect.y + offsetY - pad);
+
       const frame = document.createElement('div');
-      frame.style.position = 'fixed';
-      frame.style.left = `${Math.max(0, rect.x - pad)}px`;
-      frame.style.top = `${Math.max(0, rect.y - pad)}px`;
+      frame.style.position = posMode;
+      frame.style.left = `${frameLeft}px`;
+      frame.style.top = `${frameTop}px`;
       frame.style.width = `${rect.width + pad * 2}px`;
       frame.style.height = `${rect.height + pad * 2}px`;
       frame.style.border = `3px solid ${borderColor}`;
@@ -78,20 +94,25 @@ export async function captureAnnotatedScreenshot(page, locator, outputPath, opti
       frame.style.boxSizing = 'border-box';
       root.appendChild(frame);
 
+      let badge = null;
+      let rawBadgeLeft = 0;
+      let rawBadgeTop = 0;
       if (calloutText) {
-        const badge = document.createElement('div');
+        badge = document.createElement('div');
         badge.textContent = calloutText;
-        badge.style.position = 'fixed';
+        badge.style.position = posMode;
         if (badgePlacement === 'right') {
-          badge.style.left = `${rect.x + rect.width + pad + 10}px`;
-          badge.style.top = `${Math.max(4, rect.y + Math.max(0, (rect.height - 26) / 2))}px`;
+          rawBadgeLeft = rect.x + offsetX + rect.width + pad + 10;
+          rawBadgeTop = Math.max(4, rect.y + offsetY + Math.max(0, (rect.height - 26) / 2));
         } else {
-          badge.style.left = `${Math.max(8, rect.x - pad)}px`;
-          const placeBelow = badgePlacement === 'bottom' || (badgePlacement === 'auto' && rect.y < 42);
-          badge.style.top = placeBelow
-            ? `${rect.y + rect.height + pad + 6}px`
-            : `${Math.max(4, rect.y - pad - 32)}px`;
+          rawBadgeLeft = Math.max(8, frameLeft);
+          const placeBelow = badgePlacement === 'bottom' || (badgePlacement === 'auto' && rect.y + offsetY < 42);
+          rawBadgeTop = placeBelow
+            ? rect.y + offsetY + rect.height + pad + 6
+            : Math.max(4, frameTop - 32);
         }
+        badge.style.left = `${rawBadgeLeft}px`;
+        badge.style.top = `${rawBadgeTop}px`;
         badge.style.backgroundColor = borderColor;
         badge.style.color = '#ffffff';
         badge.style.fontFamily = 'system-ui, -apple-system, Segoe UI, sans-serif';
@@ -106,6 +127,13 @@ export async function captureAnnotatedScreenshot(page, locator, outputPath, opti
       }
 
       document.body.appendChild(root);
+
+      if (badge) {
+        const clampedLeft = Math.max(4, Math.min(rawBadgeLeft, Math.max(4, maxW - badge.offsetWidth - 8)));
+        const clampedTop = Math.max(4, Math.min(rawBadgeTop, Math.max(4, maxH - badge.offsetHeight - 8)));
+        badge.style.left = `${clampedLeft}px`;
+        badge.style.top = `${clampedTop}px`;
+      }
     },
     {
       overlayId: OVERLAY_ID,
@@ -114,6 +142,7 @@ export async function captureAnnotatedScreenshot(page, locator, outputPath, opti
       pad: padding,
       calloutText: label,
       badgePlacement: placement,
+      isFullPage: fullPage,
     },
   );
 

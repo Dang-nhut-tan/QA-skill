@@ -10,7 +10,7 @@ description: Enforces Gate 2 SHA-256 approval, reuses POMs via CodeGraph, and wr
 * **Inputs:** Approved `<module>-testcases.xlsx`, `.qa-state*.json` with Gate 2 SHA-256 approval, source/test directories.
 
 ## 2. Phase 6.1 — Gate 2 & Readiness Guard
-* Follow `automation-readiness` to enforce Gate 2 (`qa-agent state approve --workbook <file.xlsx> --by human`), transition via `qa-agent state transition AUTOMATION_IMPLEMENTATION --approval-token <user_token>`, and extract `Automation Ready = Yes` via `qa-agent read-approved <file.xlsx> --ready-only -o approved-ready.json`.
+* Follow `automation-readiness` to enforce Gate 2 (`qa-agent state approve --workbook <file.xlsx> --by human`), transition via `qa-agent state transition AUTOMATION_IMPLEMENTATION --approval-token <user_token>`, and extract `Automation Ready = Yes` via `qa-agent read-approved <file.xlsx> --ready-only -o approved-ready.json --compact`.
 * Never flip `No` → `Yes` and never alter user-approved `Expected Result`. Report total / ready / skipped breakdown.
 
 ## 3. Phase 6.2 — Framework & POM Reuse

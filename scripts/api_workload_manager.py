@@ -18,26 +18,28 @@ COMPLEX_TRIGGER_KEYWORDS = {
 
 
 def _detect_early_triggers(gaps: List[Union[Dict[str, Any], str]]) -> List[str]:
-    triggers = []
+    triggers: List[str] = []
+    sorted_keywords = sorted(COMPLEX_TRIGGER_KEYWORDS)
     for g in gaps:
         if isinstance(g, dict):
-            # Inspect category, tags, and title/description
             fields = [
                 str(g.get("category", "")),
                 str(g.get("title", "")),
                 str(g.get("description", "")),
                 str(g.get("issue", "")),
-                " ".join(str(t) for t in g.get("tags", []))
+                " ".join(str(t) for t in g.get("tags", [])),
             ]
-            combined = " ".join(fields).lower().replace("-", "_")
-            for kw in COMPLEX_TRIGGER_KEYWORDS:
-                if kw in combined and kw not in triggers:
-                    triggers.append(kw)
+            raw_text = " ".join(fields)
         elif isinstance(g, str):
-            g_lower = g.lower().replace("-", "_")
-            for kw in COMPLEX_TRIGGER_KEYWORDS:
-                if kw in g_lower and kw not in triggers:
-                    triggers.append(kw)
+            raw_text = g
+        else:
+            continue
+
+        lower_text = raw_text.lower()
+        for kw in sorted_keywords:
+            kw_pattern = r"[_\s-]+".join(re.escape(part) for part in kw.split("_"))
+            if kw not in triggers and re.search(rf"(?<![a-z0-9]){kw_pattern}(?![a-z0-9])", lower_text):
+                triggers.append(kw)
     return triggers
 
 
@@ -120,5 +122,12 @@ def format_api_chat_summary(
     artifact_path: str
 ) -> str:
     """Formats bounded API investigation output for chat (no full JSON dump)."""
-    redacted_url = re.sub(r'([?&](?:token|key|secret|auth|session|password)=)[^&#\s]+', r'\1***REDACTED***', endpoint, flags=re.IGNORECASE)
+    redacted_url = re.sub(
+        r'([?&](?:token|key|secret|auth|session|password|access_token|refresh_token|code|api_key|apikey)=)[^&#\s]+',
+        r'\1***REDACTED***',
+        endpoint,
+        flags=re.IGNORECASE,
+    )
+    redacted_url = re.sub(r'(https?://)[^:@/\s]+:[^@/\s]+@', r'\1***REDACTED***@', redacted_url, flags=re.IGNORECASE)
+    redacted_url = re.sub(r'(\bBearer\s+)[A-Za-z0-9\-._~+/]+=*', r'\1***REDACTED***', redacted_url, flags=re.IGNORECASE)
     return f"Status: {status_code} | Endpoint: {redacted_url} | Latency: {latency_ms:.1f}ms | Evidence: {artifact_path}"

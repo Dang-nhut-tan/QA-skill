@@ -23,7 +23,7 @@ description: Maps entry points, cycle-safe AST call trees, and non-IT Mermaid fl
 
 ## 3. Execution Steps
 1. **Incremental Cache:** If `git rev-parse HEAD` / source hashes match `.qa-state*.json` and `module-context.md` exists, reuse cached context (0 tokens).
-2. **Verify & Refresh Graph:** Check `codegraph --version` (halt and ask user before static fallback if missing), then run `codegraph update <repo-path>` and trace chains via `codegraph path "<Entry>" "<Target>"`.
+2. **Verify & Refresh Graph:** Check `codegraph --version` (halt and ask user before static fallback if missing), then run `codegraph sync <repo-path>` and trace chains via `codegraph path "<Entry>" "<Target>"`.
 3. **Extract & Tag Facts:** Inspect L2 signatures first (L4 only for high-risk logic) and label every fact: `[CODE-CONFIRMED]`, `[DOC-CONFIRMED]`, `[RUNTIME-CONFIRMED]`, `[INFERRED]`, or `[UNKNOWN]`.
 4. **Export `module-context.md` & Transition:**
    * Success: `qa-agent state transition GAP_ANALYSIS "Completed CodeGraph context discovery"`.

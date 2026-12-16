@@ -26,5 +26,5 @@ description: Audits code AST against specs and benchmarks for UX/technical risks
 ## 3. Deliverable Format & Step 3 Handover
 1. **Compile `<module>-gaps.md`** (template: `qa-agent path references/requirement-gaps-template.md`) using numbered cards (`### 1. GAP-001`, `### 2. GAP-002`...) with: ID/Title, Category, Flow, Severity (`Critical`/`Major`/`Minor`), AST file+lines, UX Impact, Future Technical Risk, and neutral BA/PO options.
 2. **Transition & Handover:**
-   * Run `qa-agent state transition RUNTIME_INVESTIGATION "Gap analysis completed; handing over to Step 3 live verification."`
+   * Run `qa-agent state transition RUNTIME_INVESTIGATION "Gap analysis completed; handing over to Step 3 live verification."` *(or `API_INVESTIGATION` if only backend/API gaps remain; Step 3A ↔ Step 3B transition bidirectionally before `TESTCASE_GENERATION`)*.
    * Hand `<module>-gaps.md` to **Step 3A (`playwright-investigation`)** for UI gaps (2–3 red-annotated `evidence/` screenshots embedded directly in `<module>-gaps.md`) and **Step 3B (`api-investigation`)** for backend/API proof (`qa-agent verify-images <module>-gaps.md`, zero sleeps, zero `--headed`/`--debug`, zero separate bug report).
