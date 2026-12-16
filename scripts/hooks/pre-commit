@@ -1,14 +1,47 @@
 #!/bin/sh
-# QA Agent System — Automated Pre-Commit Quality Gate
+# QA Agent System — Automated Pre-Commit Quality Gate (with SEC-003 Secret File Guard)
 # Install: cp scripts/hooks/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+
+STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null)
+if [ -n "$STAGED_FILES" ]; then
+  OLD_IFS="$IFS"
+  IFS='
+'
+  for staged_path in $STAGED_FILES; do
+    base_name=$(basename "$staged_path")
+    case "$staged_path" in
+      playwright/.auth/*|*/playwright/.auth/*)
+        echo "[pre-commit] [SEC-003] BLOCKED: Refusing to commit Playwright auth state '$staged_path'."
+        echo "  --> Fix: git reset HEAD \"$staged_path\" && ensure playwright/.auth/ is in .gitignore."
+        IFS="$OLD_IFS"
+        exit 1
+        ;;
+    esac
+    case "$base_name" in
+      .env.example|.env.sample|.env.template)
+        ;;
+      .env|.env.*)
+        echo "[pre-commit] [SEC-003] BLOCKED: Refusing to commit credential file '$staged_path'."
+        echo "  --> Fix: git reset HEAD \"$staged_path\" && ensure .env and .env.* (!.env.example) are in .gitignore."
+        IFS="$OLD_IFS"
+        exit 1
+        ;;
+    esac
+  done
+  IFS="$OLD_IFS"
+fi
 
 echo "[pre-commit] Running AI Coding Quality Gate on staged files..."
 if command -v qa-agent >/dev/null 2>&1; then
   qa-agent quality-gate --staged
-else
+  STATUS=$?
+elif [ -f scripts/quality_gate.py ]; then
   python scripts/quality_gate.py --staged
+  STATUS=$?
+else
+  echo "[pre-commit] [WARN] 'qa-agent' CLI not found on PATH; SEC-003 secret check passed, full lint skipped."
+  exit 0
 fi
-STATUS=$?
 
 if [ $STATUS -ne 0 ]; then
   echo ""

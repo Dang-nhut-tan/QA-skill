@@ -26,8 +26,8 @@ export default defineConfig({
     video: 'retain-on-failure',
   },
   projects: [
-    // Enable in client apps with authentication:
-    // { name: 'setup', testMatch: /.*\.setup\.ts/ },
+    // Enable in client apps with authentication (keep trace/video off to avoid recording credentials):
+    // { name: 'setup', testMatch: /.*\.setup\.ts/, use: { trace: 'off', video: 'off' } },
     {
       name: 'chromium-desktop',
       use: {

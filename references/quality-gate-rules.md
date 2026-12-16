@@ -12,11 +12,12 @@ Enforced by `qa-agent quality-gate <files>` (`scripts/quality_gate.py`) across 5
 | **PW-005** `LOCATOR_QUALITY_WARNING` | WARN | Absolute XPath (`//html/...`), deep DOM index chains, ungrounded `.nth()` | Use semantic locators (`getByRole`, `getByLabel`, `getByText`, `getByTestId`). |
 | **PW-006** `NO_COMMENTS_VIOLATION` | BLOCK* | `//` or `/* */` comments outside string/template/regex literals (*opt-in via `qa-workspace.json` `quality_gate.no_comments: true`; directives allowed by default) | Express intent via descriptive identifiers and `await test.step('...', async () => {})`. |
 
-## Group B: Security & Credential Protection (`SEC-001`, `SEC-002` — Non-Disableable)
+## Group B: Security & Credential Protection (`SEC-001` to `SEC-003` — Non-Disableable)
 | Rule | Level | Violation Trigger | Remediation |
 | :--- | :---: | :--- | :--- |
 | **SEC-001** `HARDCODED_SECRET_VIOLATION` | BLOCK | Hardcoded secrets/keys/passwords (`sk_live_`, `ghp_`, `password = "..."`) | Load from `process.env.*` / `.env.local`. |
 | **SEC-002** `UNMASKED_CREDENTIAL_LOG_VIOLATION` | BLOCK | Logging raw tokens, passwords, or `Authorization` headers | Mask with `***REDACTED***`. |
+| **SEC-003** `COMMITTED_SECRET_FILE_VIOLATION` | BLOCK | Staging or tracking `.env`, `.env.local`, `.env.*` (except `.env.example`/`.sample`/`.template`), or `playwright/.auth/*` | Unstage (`git reset HEAD <file>`) and ensure `.gitignore` / `.git/info/exclude` ignores them. |
 
 ## Group C: Python Engineering Quality (`PY-001` to `PY-003`)
 | Rule | Level | Violation Trigger (AST) | Remediation |
@@ -44,4 +45,3 @@ Enforced by `qa-agent quality-gate <files>` (`scripts/quality_gate.py`) across 5
 | **QA-004** `APPROVAL_GATE_VIOLATION` | BLOCK | Entering `AUTOMATION_IMPLEMENTATION` without valid human approval + SHA-256 match | Complete Human Gate 2 (`qa-agent state approve`). |
 | **QA-005** `PRODUCTION_SAFETY_VIOLATION` | BLOCK | Unauthorized automated mutation against Production tier | Block mutations on Production URLs (`check_mutation_allowed`). |
 | **QA-006** `MISSING_ASSERTION_VIOLATION` | BLOCK | `test(...)` block with zero active assertions | Add explicit web-first assertions (`await expect(...).toBeVisible()`). |
-| **QA-005** `PRODUCTION_SAFETY_VIOLATION` | BLOCK | Mutating requests (`POST`/`PUT`/`DELETE`) against production or concurrency > 5 | Allowlist `local`/`test`/`staging` only; cap concurrency ≤ 5. |

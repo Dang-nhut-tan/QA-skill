@@ -21,5 +21,14 @@
         ]
       }
     ]
+  },
+  "qa-stop-verification-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "qa-agent-hook stop-gate || qa-agent hook stop-gate || python scripts/antigravity_hook.py stop-gate || python3 scripts/antigravity_hook.py stop-gate",
+        "timeout": 10
+      }
+    ]
   }
 }

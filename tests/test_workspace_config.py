@@ -469,3 +469,274 @@ def test_workspace_init_write_ci_and_preserve_existing_workflow(tmp_path):
     assert "ask_question" in init_skill
     assert "--write-ci" in init_skill
 
+
+def test_workspace_init_write_env_and_set_env_security(tmp_path):
+    dev_repo = tmp_path / "dev-app"
+    dev_repo.mkdir()
+    cli_py = str(PROJECT_ROOT / "scripts" / "cli.py")
+
+    # 1. --write-env without --git-init still creates/hardens .gitignore while preserving custom lines
+    qa_no_git = tmp_path / "qa-no-git"
+    qa_no_git.mkdir()
+    (qa_no_git / ".gitignore").write_text("custom-temp/\n", encoding="utf-8")
+    subprocess.run(
+        [sys.executable, cli_py, "workspace", "init", "--source", "../dev-app", "--write-env"],
+        cwd=str(qa_no_git),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    gi_text = (qa_no_git / ".gitignore").read_text(encoding="utf-8")
+    assert "custom-temp/" in gi_text
+    assert ".env.*" in gi_text
+    assert "!.env.example" in gi_text
+    assert (qa_no_git / ".env.example").is_file()
+    assert (qa_no_git / ".env.local").is_file()
+
+    show_no_git = json.loads(
+        subprocess.run(
+            [sys.executable, cli_py, "workspace", "show", "--json"],
+            cwd=str(qa_no_git),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    )
+    assert show_no_git["has_env_example"] is True
+    assert show_no_git["has_env_local"] is True
+    assert show_no_git["env_local_configured"] is False
+    assert show_no_git["env_gitignored"] is True
+
+    # 2. --git-init --write-env installs pre-commit hook, updates .git/info/exclude, and ignores .env.local
+    qa_git = tmp_path / "qa-git"
+    qa_git.mkdir()
+    subprocess.run(
+        [sys.executable, cli_py, "workspace", "init", "--source", "../dev-app", "--git-init", "--write-env"],
+        cwd=str(qa_git),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert (qa_git / ".git" / "hooks" / "pre-commit").is_file()
+    exclude_text = (qa_git / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+    assert ".env.local" in exclude_text
+    assert "playwright/.auth/" in exclude_text
+    ignore_chk = subprocess.run(["git", "check-ignore", "-q", ".env.local"], cwd=str(qa_git))
+    assert ignore_chk.returncode == 0
+
+    # 3. set-env writes credentials via stdin without echoing secret and flips env_local_configured=True
+    pw_input = "QaLocal" + "Pass!2026"
+    res_set = subprocess.run(
+        [
+            sys.executable,
+            cli_py,
+            "workspace",
+            "set-env",
+            "--base-url",
+            "http://localhost:5173",
+            "--api-url",
+            "http://localhost:3001",
+            "--login-path",
+            "/login",
+            "--user",
+            "qa_admin",
+            "--password-stdin",
+        ],
+        cwd=str(qa_git),
+        input=pw_input + "\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert pw_input not in res_set.stdout
+    assert pw_input not in res_set.stderr
+    assert "Git ignore verified: True" in res_set.stdout
+    env_local_text = (qa_git / ".env.local").read_text(encoding="utf-8")
+    assert "BASE_URL=http://localhost:5173" in env_local_text
+    assert "API_BASE_URL=http://localhost:3001" in env_local_text
+    assert "AUTH_LOGIN_PATH=/login" in env_local_text
+    assert "TEST_USER=qa_admin" in env_local_text
+    assert f"TEST_PASSWORD={pw_input}" in env_local_text
+
+    show_cfg = json.loads(
+        subprocess.run(
+            [sys.executable, cli_py, "workspace", "show", "--json"],
+            cwd=str(qa_git),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    )
+    assert show_cfg["env_local_configured"] is True
+
+    # Production URL blocked by QA-005 unless --allow-production
+    res_prod_block = subprocess.run(
+        [sys.executable, cli_py, "workspace", "set-env", "--base-url", "https://app.company.com"],
+        cwd=str(qa_git),
+        capture_output=True,
+        text=True,
+    )
+    assert res_prod_block.returncode == 1
+    assert "QA-005" in res_prod_block.stderr
+
+    res_prod_allow = subprocess.run(
+        [
+            sys.executable,
+            cli_py,
+            "workspace",
+            "set-env",
+            "--staging-url",
+            "https://app.company.com",
+            "--allow-production",
+        ],
+        cwd=str(qa_git),
+        capture_output=True,
+        text=True,
+    )
+    assert res_prod_allow.returncode == 0
+
+    # 4. Force-tracking .env.local triggers set-env error and quality-gate SEC-003 BLOCK
+    subprocess.run(["git", "add", "-f", ".env.local"], cwd=str(qa_git), check=True)
+    res_tracked = subprocess.run(
+        [sys.executable, cli_py, "workspace", "set-env", "--user", "qa_admin2"],
+        cwd=str(qa_git),
+        capture_output=True,
+        text=True,
+    )
+    assert res_tracked.returncode == 1
+    assert "tracked in git" in res_tracked.stderr
+
+    res_qg_env = subprocess.run(
+        [sys.executable, cli_py, "quality-gate", "--staged", "--compact"],
+        cwd=str(qa_git),
+        capture_output=True,
+        text=True,
+    )
+    assert res_qg_env.returncode == 1
+    assert "SEC-003" in res_qg_env.stdout
+
+    # Stage playwright/.auth/user.json -> also blocked by SEC-003
+    subprocess.run(["git", "rm", "--cached", "-f", ".env.local"], cwd=str(qa_git), check=True)
+    auth_file = qa_git / "playwright" / ".auth" / "user.json"
+    auth_file.parent.mkdir(parents=True, exist_ok=True)
+    auth_file.write_text('{"cookies": []}\n', encoding="utf-8")
+    subprocess.run(["git", "add", "-f", "playwright/.auth/user.json"], cwd=str(qa_git), check=True)
+    res_qg_auth = subprocess.run(
+        [sys.executable, cli_py, "quality-gate", "--staged", "--compact"],
+        cwd=str(qa_git),
+        capture_output=True,
+        text=True,
+    )
+    assert res_qg_auth.returncode == 1
+    assert "SEC-003" in res_qg_auth.stdout
+
+    # Unstage secret files and stage only .env.example -> PASS (exit 0)
+    subprocess.run(["git", "rm", "--cached", "-f", "playwright/.auth/user.json"], cwd=str(qa_git), check=True)
+    subprocess.run(["git", "add", ".env.example"], cwd=str(qa_git), check=True)
+    res_qg_example = subprocess.run(
+        [sys.executable, cli_py, "quality-gate", "--staged", "--compact"],
+        cwd=str(qa_git),
+        capture_output=True,
+        text=True,
+    )
+    assert res_qg_example.returncode == 0
+
+    # 5. init-project SKILL.md documents credential flow
+    init_skill = (PROJECT_ROOT / "skills" / "init-project" / "SKILL.md").read_text(encoding="utf-8")
+    assert "--write-env" in init_skill
+    assert "set-env" in init_skill
+    assert ".env.local" in init_skill
+    assert "ask_question" in init_skill
+
+
+def test_ci_workflows_security_hardening():
+    import yaml
+
+    # 1. Template CI workflow hardening (CI-01, CI-02, CI-03)
+    tpl_path = PROJECT_ROOT / "templates" / "github-actions-playwright.yml"
+    tpl_text = tpl_path.read_text(encoding="utf-8")
+    parsed_tpl = yaml.safe_load(tpl_text)
+    assert isinstance(parsed_tpl, dict)
+    assert parsed_tpl.get("permissions") == {"contents": "read"}
+
+    jobs = parsed_tpl.get("jobs", {})
+    e2e_job = jobs.get("qa-gate-and-e2e", {})
+    checkout_steps = [
+        st for st in e2e_job.get("steps", [])
+        if str(st.get("uses", "")).startswith("actions/checkout@")
+    ]
+    assert len(checkout_steps) == 1
+    assert checkout_steps[0].get("with", {}).get("persist-credentials") is False
+
+    pr_job = jobs.get("pr-summary", {})
+    assert pr_job.get("needs") == ["qa-gate-and-e2e"]
+    assert pr_job.get("permissions") == {"pull-requests": "write"}
+    pr_script = pr_job["steps"][0]["with"]["script"]
+    assert "process.env.QG_OUTCOME" in pr_script
+    assert "${{ steps.quality_gate.outcome }}" not in pr_script
+
+    assert "Sanitize Sensitive Auth & Trace Artifacts" in tpl_text
+    assert "rm -rf playwright/.auth" in tpl_text
+    assert "*trace*.zip" in tpl_text
+    assert "retention-days: 7" in tpl_text
+    assert "github.event.repository.private == true" in tpl_text
+    assert "git ls-files -z" in tpl_text
+    assert "SEC-003" in tpl_text
+
+    # 2. Repo CI workflow hardening (CI-03)
+    reg_path = PROJECT_ROOT / ".github" / "workflows" / "playwright-regression.yml"
+    reg_text = reg_path.read_text(encoding="utf-8")
+    parsed_reg = yaml.safe_load(reg_text)
+    assert isinstance(parsed_reg, dict)
+    assert "Check Tracked Secret Files (SEC-003)" in reg_text
+    assert "playwright.config.js" in reg_text
+    assert "tests/" in reg_text
+
+
+def test_pre_commit_hook_auto_install_and_cli(tmp_path):
+    dev_repo = tmp_path / "dev-app"
+    qa_repo = tmp_path / "qa-app"
+    dev_repo.mkdir()
+    qa_repo.mkdir()
+    subprocess.run(["git", "init"], cwd=str(qa_repo), capture_output=True, text=True, check=True)
+
+    cli_py = str(PROJECT_ROOT / "scripts" / "cli.py")
+    # 1. init WITHOUT --git-init still installs pre-commit when .git exists
+    res_init = subprocess.run(
+        [sys.executable, cli_py, "workspace", "init", "--source", str(dev_repo), "--dir", str(qa_repo)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    hook_file = qa_repo / ".git" / "hooks" / "pre-commit"
+    assert hook_file.is_file()
+    assert "Pre-commit Hook   : installed" in res_init.stdout
+
+    # 2. Removing hook shows missing; `workspace install-hook` restores it
+    hook_file.unlink()
+    res_show_missing = subprocess.run(
+        [sys.executable, cli_py, "workspace", "show", "--dir", str(qa_repo), "--json"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(res_show_missing.stdout)["has_pre_commit_hook"] is False
+
+    res_install = subprocess.run(
+        [sys.executable, cli_py, "workspace", "install-hook", "--dir", str(qa_repo)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "[OK] Installed pre-commit hook" in res_install.stdout
+    assert hook_file.is_file()
+
+    res_show_ok = subprocess.run(
+        [sys.executable, cli_py, "workspace", "show", "--dir", str(qa_repo), "--json"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(res_show_ok.stdout)["has_pre_commit_hook"] is True
+
+

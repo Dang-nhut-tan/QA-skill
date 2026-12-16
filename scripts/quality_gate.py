@@ -42,6 +42,15 @@ if str(PROJECT_ROOT) not in sys.path:
 from lint_test_code import lint_file, LintViolation
 
 
+def is_secret_credential_file(file_path: Path) -> bool:
+    """Return True when file_path is a `.env*` secret file (excluding example/sample/template) or `playwright/.auth/*`."""
+    name = file_path.name.lower()
+    norm = file_path.as_posix().lower()
+    if (name == ".env" or name.startswith(".env.")) and name not in (".env.example", ".env.sample", ".env.template"):
+        return True
+    return "/playwright/.auth/" in f"/{norm.lstrip('/')}"
+
+
 def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
     """
     Validates runtime QA workflow state JSON against Group E rules:
@@ -263,7 +272,9 @@ def run_quality_gate(
                 for sub in p.rglob("*"):
                     if sub.is_file() and sub.suffix in [".js", ".mjs", ".ts", ".tsx", ".py", ".json"]:
                         if not any(part in ["node_modules", "__pycache__", ".git", ".venv"] for part in sub.parts):
-                            files_to_check.append(sub)
+                            norm_sub = sub.as_posix().lower()
+                            if "/playwright/.auth/" not in f"/{norm_sub.lstrip('/')}":
+                                files_to_check.append(sub)
             else:
                 report["status"] = "ERROR"
                 report["error"] = f"Target path does not exist: {p}"
@@ -291,7 +302,16 @@ def run_quality_gate(
 
     for file_path in files_to_check:
         try:
-            if file_path.suffix == ".json" and ".qa-state" in file_path.name:
+            if is_secret_credential_file(file_path):
+                violations = [LintViolation(
+                    0,
+                    "COMMITTED_SECRET_FILE_VIOLATION",
+                    f"Secret/auth file '{file_path.name}' must never be committed or tracked in Git.",
+                    severity="BLOCK",
+                    rule_id="SEC-003",
+                    remediation="Unstage (`git reset HEAD <file>`) and ensure `.env`, `.env.*`, `!.env.example`, and `playwright/.auth/` are in `.gitignore`.",
+                )]
+            elif file_path.suffix == ".json" and ".qa-state" in file_path.name:
                 violations = validate_qa_workflow_state(file_path)
             elif file_path.suffix in [".js", ".mjs", ".ts", ".tsx", ".py"]:
                 violations = lint_file(file_path)

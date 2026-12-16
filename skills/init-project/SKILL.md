@@ -1,16 +1,16 @@
 ---
 name: init-project
-description: Bootstraps a separated dual-root QA repo (--source, --dir, git init, AGENTS.md, PW-006, GitHub CI).
+description: Bootstraps a separated dual-root QA repo (--source, --dir, git init, AGENTS.md, PW-006, CI, gitignored .env.local).
 ---
 
 # Skill: Init Project (Separated Dual-Root QA Repository Setup)
 
 ## 1. Purpose & Activation
-* **Purpose:** Bootstrap a standalone QA repository (`qa_root`) completely separated from the development repository (`source_root`), pre-configured with `git init`, `.gitignore`, `AGENTS.md`, `qa-workspace.json`, and optional `.github/workflows/playwright.yml` in **one command**.
+* **Purpose:** Bootstrap a standalone QA repository (`qa_root`) completely separated from the development repository (`source_root`), pre-configured with `git init`, `.gitignore`, `AGENTS.md`, `qa-workspace.json`, optional `.github/workflows/playwright.yml`, and gitignored `.env.local` + `.env.example` test credentials for Step 3 login & visual proof in **one command**.
 * **Activate when:** The user asks to *"init project"*, *"init dự án"*, *"create a separate QA repo"*, *"separate test repo from dev repo"*, or set up a dual-root workspace.
 
 ## 2. Interactive Parameter Intake (`ask_question`)
-* **Rule:** **NEVER** print plain-text numbered questions for the user to manually type out when `ask_question` is available. Infer any parameters already supplied by the user, check whether `<qa_repo>/.github/workflows/*.yml` or `*.yaml` already exists (if `<qa_repo>` exists), and collect **all remaining missing parameters in ONE single `ask_question` call** (localize questions/options to the user's chat language; put `(Recommended)` first; omit numbering and `'Other'` because the UI adds both automatically). Fall back to plain text ONLY if `ask_question` is unavailable.
+* **Rule:** **NEVER** print plain-text numbered questions for the user to manually type out when `ask_question` is available. Infer any parameters already supplied by the user, check whether `<qa_repo>/.github/workflows/*.yml|*.yaml` and `<qa_repo>/.env.local` already exist (if `<qa_repo>` exists), and collect **all remaining missing parameters in ONE single `ask_question` call** (localize questions/options to the user's chat language; put `(Recommended)` first; omit numbering and `'Other'` because the UI adds both automatically). Fall back to plain text ONLY if `ask_question` is unavailable.
 * **Questions to include (omit items already answered by the user):**
   1. **Dev source repository (`--source`):** Use the user-provided path or currently open Dev workspace if unambiguous; otherwise ask with concrete detected path options.
   2. **New QA repository path (`--dir`):** Compute concrete sibling paths from `--source`:
@@ -22,19 +22,33 @@ description: Bootstraps a separated dual-root QA repo (--source, --dir, git init
   4. **GitHub Actions CI (`--write-ci`):** *(Omit if `.github/workflows/*.yml|*.yaml` already exists in `<qa_repo>`)*
      * `(Recommended) Generate .github/workflows/playwright.yml (Quality Gate + Playwright + PR summary)`
      * `Skip GitHub Actions CI`
+  5. **Test login credentials & target URL (`--write-env` — gitignored `.env.local`, NEVER pushed to GitHub):** *(Omit if `<qa_repo>/.env.local` is already configured)*
+     * `(Recommended) Create .env.example + .env.local (auto-locked via .gitignore, .git/info/exclude & pre-commit SEC-003) — enter credentials privately right after init via qa-agent workspace set-env or direct edit`
+     * `Create .env.local and ask me for local/staging URL + test account right now in this chat (NEVER use production/personal passwords)`
+     * `Skip credential setup (app requires no login)`
 * Once the user submits the `ask_question` selection, immediately execute Step 3 without asking for extra confirmation.
 
-## 3. Single-Command Execution
+## 3. Single-Command Execution & Post-Init Credential Setup
 Run via the global `qa-agent` CLI:
 
 ```powershell
-qa-agent workspace init --source "<dev_repo>" --dir "<qa_repo>" --write-agents-md --git-init --no-comments --write-ci
+qa-agent workspace init --source "<dev_repo>" --dir "<qa_repo>" --write-agents-md --git-init --no-comments --write-ci --write-env
 ```
-*(Omit `--no-comments` if Playwright comments remain allowed. Omit `--write-ci` if the project does not use GitHub Actions or already has a workflow. Add `--force` only when the user explicitly agrees to overwrite an existing `qa-workspace.json` or CI workflow.)*
+*(Omit `--no-comments` if Playwright comments remain allowed. Omit `--write-ci` if no CI workflow is wanted or one already exists. Omit `--write-env` if credential setup was skipped. Add `--force` only when the user explicitly agrees to overwrite existing files.)*
+
+* **Post-Init Credential Handling (when `--write-env` was selected):**
+  * **Option 1 (`(Recommended)` private entry):** Provide a clickable `file:///` link to `<qa_repo>/.env.local` and instruct the user to run `qa-agent workspace set-env --dir "<qa_repo>"` (hidden password prompt) or edit `.env.local` directly before Step 3 (`playwright-investigation`) so Playwright can log in and capture annotated screenshots.
+  * **Option 2 (guided chat entry):** Explicitly warn the user to supply **ONLY local/test/staging** accounts (NEVER production or personal passwords). Ask for `BASE_URL`, optional `API_BASE_URL`, `AUTH_LOGIN_PATH`, `TEST_USER`, and `TEST_PASSWORD`, then save them safely via stdin:
+    ```powershell
+    "<TEST_PASSWORD>" | qa-agent workspace set-env --dir "<qa_repo>" --base-url "<url>" --api-url "<api>" --login-path "<path>" --user "<user>" --password-stdin
+    ```
+    **NEVER** echo the plaintext password back in chat and **NEVER** write credentials into `qa-workspace.json` or `.qa-state*.json`.
 
 ## 4. Safety Guardrails & Handoff
+* **GitHub Leak Protection:** `.env.local`, `.env.*` (except `.env.example`), and `playwright/.auth/` are automatically locked out of Git via `.gitignore`, `.git/info/exclude`, and the `.git/hooks/pre-commit` (`SEC-003`) hook so credentials are never pushed to GitHub.
 * **NEVER** create `.qa-state*.json`, `*-gaps.md`, `*-testcases.xlsx`, or `tests/` inside `<dev_repo>`.
 * `.codegraph/` may **only** be indexed inside `<dev_repo>` and is automatically hidden via `<dev_repo>/.git/info/exclude` (never modifying the Dev `.gitignore`).
-* After the command prints `Dual-Root Active: True`, instruct the user to:
+* After the command prints `Dual-Root Active: True`:
   1. Open `<qa_repo>` in Google Antigravity to begin QA execution (`standard` / `quick` / `critical`).
-  2. Attach a QA GitHub remote if needed: `git remote add origin <qa-github-url>` inside `<qa_repo>`.
+  2. If `Playwright Local : missing` is printed, remind the user of the 1-line setup (`npm init -y && npm i -D @playwright/test dotenv && npx playwright install chromium`) so Step 3 screenshots can run immediately.
+  3. Attach a QA GitHub remote if needed: `git remote add origin <qa-github-url>` inside `<qa_repo>`.

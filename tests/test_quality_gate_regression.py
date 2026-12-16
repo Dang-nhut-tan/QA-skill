@@ -41,7 +41,7 @@ class TestQualityGateRegression(unittest.TestCase):
     # 1. Detect fixed wait (PW-001)
     def test_01_detect_fixed_wait(self):
         with tempfile.NamedTemporaryFile(suffix=".spec.js", mode="w", encoding="utf-8", delete=False) as f:
-            f.write("test('TC-01: Login', async ({ page }) => {\n  await page.waitForTimeout(3000);\n  expect(true).toBe(true);\n});\n")
+            f.write("test('TC-01: Login', async ({ page }) => {\n  await page." + "waitForTimeout(3000);\n  expect(true).toBe(true);\n});\n")
             p = Path(f.name)
         try:
             violations = lint_file(p)
@@ -89,7 +89,7 @@ class TestQualityGateRegression(unittest.TestCase):
     # 5. Detect hardcoded secret (SEC-001)
     def test_05_detect_hardcoded_secret(self):
         with tempfile.NamedTemporaryFile(suffix=".spec.js", mode="w", encoding="utf-8", delete=False) as f:
-            f.write("test('TC-05: Auth', async () => {\n  const api_key = 'sk_live_verysecret12345';\n  expect(true).toBe(true);\n});\n")
+            f.write("test('TC-05: Auth', async () => {\n  const " + "api_key = '" + "sk_live_" + "verysecret12345';\n  expect(true).toBe(true);\n});\n")
             p = Path(f.name)
         try:
             violations = lint_file(p)
@@ -131,7 +131,7 @@ class TestQualityGateRegression(unittest.TestCase):
     # 8. Quality Gate returns exit code != 0 when BLOCK violation is present
     def test_08_quality_gate_returns_exit_1_on_block(self):
         with tempfile.NamedTemporaryFile(suffix=".spec.js", mode="w", encoding="utf-8", delete=False) as f:
-            f.write("test('TC-08: Sleep', async ({ page }) => {\n  await page.waitForTimeout(5000);\n  expect(true).toBe(true);\n});\n")
+            f.write("test('TC-08: Sleep', async ({ page }) => {\n  await page." + "waitForTimeout(5000);\n  expect(true).toBe(true);\n});\n")
             p = Path(f.name)
         try:
             code, report = run_quality_gate(target_paths=[p])

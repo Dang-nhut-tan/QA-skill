@@ -55,8 +55,23 @@ jobs:
         python -m pip install --upgrade pip
         pip install -e ".[dev]"
 
+    - name: Check Tracked Secret Files (SEC-003)
+      shell: python
+      run: |
+        import subprocess, sys
+        from pathlib import Path
+        from scripts.quality_gate import is_secret_credential_file
+
+        raw = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=True).stdout
+        tracked = [p for p in raw.decode("utf-8", errors="replace").split("\0") if p]
+        secrets_found = [p for p in tracked if is_secret_credential_file(Path(p))]
+        if secrets_found:
+            print("[FAIL] [SEC-003] Tracked secret/auth file(s) detected:", secrets_found)
+            subprocess.run(["qa-agent", "quality-gate", "--compact", *secrets_found], check=False)
+            sys.exit(1)
+
     - name: Run AI Coding Quality Gate (Zero Sleep / Anti-Flake / Security)
-      run: qa-agent quality-gate scripts/ templates/playwright-annotate-helper.js examples/order-management/order.pom.spec.ts tests/fixtures/browser/ tests/smoke.spec.js
+      run: qa-agent quality-gate --compact playwright.config.js scripts/ templates/playwright-annotate-helper.js examples/order-management/order.pom.spec.ts tests/
 
     - name: Run Python Regression Suite
       run: pytest -v tests/

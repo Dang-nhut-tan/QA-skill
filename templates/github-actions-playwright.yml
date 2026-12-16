@@ -16,17 +16,22 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   qa-gate-and-e2e:
     name: Quality Gate & Playwright E2E
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      quality_gate_outcome: ${{ steps.quality_gate.outcome }}
+      playwright_outcome: ${{ steps.playwright.outcome }}
+      has_pkg: ${{ steps.check_pw.outputs.has_pkg }}
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Python & QA Agent CLI
         uses: actions/setup-python@v5
@@ -42,19 +47,52 @@ jobs:
         id: quality_gate
         shell: bash
         run: |
-          TARGETS=""
-          [ -d "tests" ] && TARGETS="$TARGETS tests/"
-          [ -d "pages" ] && TARGETS="$TARGETS pages/"
+          set -euo pipefail
+          SECRET_FILES=()
+          CODE_FILES=()
+          while IFS= read -r -d '' f; do
+            base="${f##*/}"
+            case "$f" in
+              playwright/.auth/*|*/playwright/.auth/*)
+                SECRET_FILES+=("$f")
+                continue
+                ;;
+            esac
+            case "$base" in
+              .env.example|.env.sample|.env.template)
+                ;;
+              .env|.env.*)
+                SECRET_FILES+=("$f")
+                continue
+                ;;
+            esac
+            case "$f" in
+              node_modules/*|*/node_modules/*)
+                continue
+                ;;
+              *.spec.*|*.test.*|*.page.*|*.setup.*|*.ts|*.tsx|*.js|*.mjs|*.py)
+                CODE_FILES+=("$f")
+                ;;
+            esac
+          done < <(git ls-files -z)
+
+          if [ ${#SECRET_FILES[@]} -gt 0 ]; then
+            echo "[FAIL] [SEC-003] Tracked secret/auth file(s) detected in repository:"
+            printf '  - %s\n' "${SECRET_FILES[@]}"
+            qa-agent quality-gate --compact "${SECRET_FILES[@]}" || true
+            exit 1
+          fi
+
           EXTRA_ARGS=""
           if compgen -G ".qa-state*.json" > /dev/null; then
             EXTRA_ARGS="--check-state"
           fi
-          if [ -n "$TARGETS" ] && find $TARGETS -type f \( -name "*.spec.*" -o -name "*.test.*" -o -name "*.page.*" -o -name "*.py" \) -print -quit | grep -q .; then
-            qa-agent quality-gate --compact $EXTRA_ARGS $TARGETS
+          if [ ${#CODE_FILES[@]} -gt 0 ]; then
+            qa-agent quality-gate --compact $EXTRA_ARGS "${CODE_FILES[@]}"
           elif [ -n "$EXTRA_ARGS" ]; then
             qa-agent quality-gate --compact $EXTRA_ARGS
           else
-            echo "[INFO] No QA test/page files or workflow state found; skipping Quality Gate."
+            echo "[INFO] No QA test/code files or workflow state found; skipping Quality Gate."
           fi
 
       - name: Check Playwright Project
@@ -96,6 +134,17 @@ jobs:
           TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
         run: npx playwright test
 
+      - name: Sanitize Sensitive Auth & Trace Artifacts
+        if: always() && steps.check_pw.outputs.has_pkg == 'true'
+        shell: bash
+        env:
+          UPLOAD_SENSITIVE_TRACES: ${{ vars.UPLOAD_SENSITIVE_TRACES || 'false' }}
+        run: |
+          rm -rf playwright/.auth
+          if [ "$UPLOAD_SENSITIVE_TRACES" != "true" ]; then
+            find test-results playwright-report -type f \( -name "*trace*.zip" -o -name "*.har" -o -name "*.webm" \) -delete 2>/dev/null || true
+          fi
+
       - name: Upload Playwright HTML Report
         if: always() && steps.check_pw.outputs.has_pkg == 'true'
         uses: actions/upload-artifact@v4
@@ -103,26 +152,39 @@ jobs:
           name: playwright-report
           path: playwright-report/
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 7
 
       - name: Upload Failure Traces & Screenshots
-        if: failure() && steps.check_pw.outputs.has_pkg == 'true'
+        if: failure() && steps.check_pw.outputs.has_pkg == 'true' && (github.event.repository.private == true || vars.UPLOAD_FAILURE_ARTIFACTS == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: test-results
           path: test-results/
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 7
 
+  pr-summary:
+    name: Post PR QA Summary
+    needs: [qa-gate-and-e2e]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+
+    steps:
       - name: Post PR QA Summary
-        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@v7
+        env:
+          QG_OUTCOME: ${{ needs.qa-gate-and-e2e.outputs.quality_gate_outcome }}
+          PW_OUTCOME: ${{ needs.qa-gate-and-e2e.outputs.playwright_outcome }}
+          HAS_PKG: ${{ needs.qa-gate-and-e2e.outputs.has_pkg }}
         with:
           script: |
-            const qg = '${{ steps.quality_gate.outcome }}';
-            const pw = '${{ steps.check_pw.outputs.has_pkg }}' !== 'true'
+            const qg = process.env.QG_OUTCOME || 'skipped';
+            const pw = process.env.HAS_PKG !== 'true'
               ? 'skipped'
-              : '${{ steps.playwright.outcome }}';
+              : (process.env.PW_OUTCOME || 'skipped');
             const hasFailure = qg === 'failure' || pw === 'failure';
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const triageHint = hasFailure

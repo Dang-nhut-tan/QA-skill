@@ -24,6 +24,7 @@ from scripts.cli import SUBCOMMANDS, main as cli_main
 from scripts.antigravity_hook import (
     handle_pre_tool_guard,
     handle_session_start,
+    handle_stop_gate,
     is_qa_test_file,
 )
 from scripts.state_manager import WorkflowStateManager
@@ -107,6 +108,8 @@ def test_hooks_json_structure():
     assert "SessionStart" in data["qa-session-resumption"]
     pre_groups = data["qa-test-quality-guard"]["PreToolUse"]
     assert any(g.get("matcher") == "write_file|edit_file" for g in pre_groups)
+    stop_hooks = data["qa-stop-verification-gate"]["Stop"]
+    assert any("stop-gate" in h.get("command", "") for h in stop_hooks)
 
 
 def test_session_start_hook_behavior(tmp_path):
@@ -499,3 +502,117 @@ def test_excel_testcase_skills_mandate_vietnamese_content():
     assert "Vietnamese" in term_guide
     assert "tiếng Việt" in term_guide
     assert "Excel content in Vietnamese" in rules_md
+
+
+def test_stop_gate_hook_schema_and_behavior(tmp_path):
+    """Verify Stop verification gate is silent on non-QA dirs, obeys anti-loop guards, and catches QA/evidence/lint/SEC-003 issues."""
+    # 1. Non-QA directory stays silent
+    plain_dir = tmp_path / "plain-app"
+    plain_dir.mkdir()
+    assert handle_stop_gate({"workspacePaths": [str(plain_dir)], "terminationReason": "NO_TOOL_CALL"}) == {"decision": "allow"}
+
+    # 2. Setup active QA git repo with multiple blocking defects
+    qa_dir = tmp_path / "qa-repo"
+    qa_dir.mkdir()
+    subprocess.run(["git", "init"], cwd=str(qa_dir), capture_output=True, check=True)
+    (qa_dir / ".gitignore").write_text(".env\n.env.*\n!.env.example\nplaywright/.auth/\n", encoding="utf-8")
+
+    # 2a. State violating QA-001 (COMPLETED without artifacts/runs)
+    state_file = qa_dir / ".qa-state-order.json"
+    state_file.write_text(
+        json.dumps({"module_name": "Order", "current_state": "COMPLETED", "test_runs": [], "artifacts": {}}),
+        encoding="utf-8",
+    )
+
+    # 2b. Gaps report pointing to missing screenshot
+    (qa_dir / "order-gaps.md").write_text(
+        "# Order Gaps\n\n![Missing](evidence/missing.png)\n",
+        encoding="utf-8",
+    )
+
+    # 2c. Dirty spec violating PW-003 and QA-006
+    spec_dir = qa_dir / "tests"
+    spec_dir.mkdir()
+    spec_file = spec_dir / "login.spec.ts"
+    spec_file.write_text(
+        "import { test } from '@playwright/test';\n"
+        "test('no id here', async ({ page }) => {\n"
+        "  await page.goto('/login');\n"
+        "});\n",
+        encoding="utf-8",
+    )
+
+    # 2d. Force-staged .env.local violating SEC-003
+    env_local = qa_dir / ".env.local"
+    env_local.write_text("BASE_URL=http://localhost:5173\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-f", ".env.local"], cwd=str(qa_dir), capture_output=True, check=True)
+
+    # 3. Anti-loop & termination guards always allow
+    assert handle_stop_gate({
+        "workspacePaths": [str(qa_dir)],
+        "continuationActive": True,
+        "terminationReason": "NO_TOOL_CALL",
+    }) == {"decision": "allow"}
+    assert handle_stop_gate({
+        "workspacePaths": [str(qa_dir)],
+        "continuationActive": False,
+        "terminationReason": "USER_CANCELED",
+    }) == {"decision": "allow"}
+
+    # 4. Active defects trigger continue with actionable compact reasons
+    blocked = handle_stop_gate({
+        "workspacePaths": [str(qa_dir)],
+        "continuationActive": False,
+        "terminationReason": "NO_TOOL_CALL",
+    })
+    assert blocked["decision"] == "continue"
+    reason = blocked["reason"]
+    assert "[QA-001]" in reason
+    assert "[EVIDENCE]" in reason
+    assert "[SEC-003]" in reason
+    assert "[PW-003]" in reason
+    assert "[QA-006]" in reason
+
+    # 5. Clean up all issues -> Stop gate returns allow
+    subprocess.run(["git", "rm", "--cached", "-f", ".env.local"], cwd=str(qa_dir), capture_output=True, check=True)
+    ev_img = qa_dir / "evidence" / "ok.png"
+    ev_img.parent.mkdir(parents=True, exist_ok=True)
+    ev_img.write_bytes(b"PNGDATA")
+    (qa_dir / "order-gaps.md").write_text("# Order Gaps\n\n![OK](evidence/ok.png)\n", encoding="utf-8")
+    spec_file.write_text(
+        "import { test, expect } from '@playwright/test';\n"
+        "test('TC-LOGIN-001: loads login form', async ({ page }) => {\n"
+        "  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();\n"
+        "});\n",
+        encoding="utf-8",
+    )
+    state_file.write_text(
+        json.dumps({"module_name": "Order", "current_state": "GAP_ANALYSIS", "artifacts": {}}),
+        encoding="utf-8",
+    )
+    assert handle_stop_gate({
+        "workspacePaths": [str(qa_dir)],
+        "continuationActive": False,
+        "terminationReason": "NO_TOOL_CALL",
+    }) == {"decision": "allow"}
+
+    # 6. CLI subprocess invocation & malformed stdin fail-open check
+    cli_ok = subprocess.run(
+        [sys.executable, str(HOOK_SCRIPT), "stop-gate"],
+        input=json.dumps({"workspacePaths": [str(qa_dir)], "terminationReason": "NO_TOOL_CALL"}),
+        capture_output=True,
+        text=True,
+        cwd=str(PROJECT_ROOT),
+    )
+    assert cli_ok.returncode == 0
+    assert json.loads(cli_ok.stdout) == {"decision": "allow"}
+
+    cli_bad = subprocess.run(
+        [sys.executable, str(HOOK_SCRIPT), "stop-gate"],
+        input="{{{bad-json",
+        capture_output=True,
+        text=True,
+        cwd=str(PROJECT_ROOT),
+    )
+    assert cli_bad.returncode == 0
+    assert json.loads(cli_bad.stdout) == {"decision": "allow"}

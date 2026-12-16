@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
 scripts/antigravity_hook.py
-Fail-open Google Antigravity lifecycle hook handler (`SessionStart` and `PreToolUse`).
-Reuses WorkflowStateManager resumption cards and lint_test_code Quality Gate patterns.
+Fail-open Google Antigravity lifecycle hook handler (`SessionStart`, `PreToolUse`, and `Stop`).
+Reuses WorkflowStateManager resumption cards, lint_test_code Quality Gate patterns,
+and Stop-time state/evidence/lint verification.
 """
 
 import sys
 import re
 import json
 import logging
+import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -25,8 +27,12 @@ from scripts.lint_test_code import (
     FOCUSED_TEST_PATTERN,
     ASYNC_WEB_MATCHER_PATTERN,
     ASYNC_PAGE_ACTION_PATTERN,
+    lint_file,
 )
+from scripts.quality_gate import is_secret_credential_file, validate_qa_workflow_state
+from scripts.verify_and_embed_images import verify_and_fix_report_images
 from scripts.workspace_config import (
+    CONFIG_FILENAME,
     NON_DISABLEABLE_RULES,
     find_js_ts_comment_lines,
     find_workspace_config,
@@ -409,6 +415,259 @@ def handle_pre_tool_guard(payload: Dict[str, Any]) -> Dict[str, Any]:
     return {"decision": "allow"}
 
 
+_STOP_SKIP_PARTS = frozenset({"node_modules", ".git", ".venv", "__pycache__"})
+
+
+def _has_qa_markers(ws_dir: Path) -> bool:
+    if (ws_dir / CONFIG_FILENAME).is_file() or (ws_dir / ".qa-state.json").is_file():
+        return True
+    for p in ws_dir.glob(".qa-state-*.json"):
+        if p.is_file() and not p.name.endswith(".bak"):
+            return True
+    return False
+
+
+def _collect_stop_qa_roots(payload: Dict[str, Any]) -> List[Path]:
+    raw_paths: List[str] = []
+    ws_paths = payload.get("workspacePaths")
+    if isinstance(ws_paths, list):
+        raw_paths.extend(p for p in ws_paths if isinstance(p, str) and p.strip())
+    cwd = payload.get("cwd")
+    if isinstance(cwd, str) and cwd.strip():
+        raw_paths.append(cwd)
+
+    candidates: List[Path] = []
+    seen = set()
+    for p_str in raw_paths:
+        try:
+            resolved = Path(p_str).resolve()
+        except OSError:
+            continue
+        if resolved.is_dir() and resolved not in seen:
+            seen.add(resolved)
+            candidates.append(resolved)
+            cfg = load_workspace_config(resolved)
+            if cfg.get("config_path"):
+                try:
+                    qa_root_p = Path(cfg["qa_root"]).resolve()
+                    if qa_root_p.is_dir() and qa_root_p not in seen:
+                        seen.add(qa_root_p)
+                        candidates.append(qa_root_p)
+                except OSError as exc:
+                    logger.debug("Unable to resolve qa_root %s: %s", cfg.get("qa_root"), exc)
+
+    return [d for d in candidates if _has_qa_markers(d)]
+
+
+def _is_qa_lint_candidate(rel_posix: str) -> bool:
+    norm = rel_posix.replace("\\", "/").strip().lower()
+    if is_qa_test_file(norm):
+        return True
+    marker_norm = norm if norm.startswith("/") else f"/{norm}"
+    if any(folder in marker_norm for folder in ("/tests/", "/pages/", "/scripts/")):
+        return norm.endswith((".ts", ".tsx", ".js", ".mjs", ".py"))
+    return False
+
+
+def _discover_dirty_qa_files_and_secrets(qa_root: Path, max_files: int = 25) -> Tuple[List[Path], List[str]]:
+    qa_files: List[Path] = []
+    seen_files = set()
+    secrets: List[str] = []
+    seen_secrets = set()
+
+    def _add_secret(rel: str) -> None:
+        norm = rel.replace("\\", "/")
+        if norm not in seen_secrets:
+            seen_secrets.add(norm)
+            secrets.append(norm)
+
+    def _add_qa_file(fp: Path, rel: str) -> None:
+        if len(qa_files) >= max_files:
+            return
+        if any(part in _STOP_SKIP_PARTS for part in Path(rel).parts):
+            return
+        resolved = fp.resolve()
+        if resolved not in seen_files and resolved.is_file() and _is_qa_lint_candidate(rel):
+            seen_files.add(resolved)
+            qa_files.append(resolved)
+
+    if (qa_root / ".git").exists():
+        try:
+            ls_res = subprocess.run(
+                ["git", "ls-files", "-z"],
+                cwd=str(qa_root),
+                capture_output=True,
+                timeout=3,
+            )
+            if ls_res.returncode == 0:
+                for raw in ls_res.stdout.decode("utf-8", errors="replace").split("\0"):
+                    if raw and is_secret_credential_file(qa_root / raw):
+                        _add_secret(raw)
+
+            st_res = subprocess.run(
+                ["git", "status", "--porcelain", "-uall", "-z"],
+                cwd=str(qa_root),
+                capture_output=True,
+                timeout=3,
+            )
+            if st_res.returncode == 0:
+                tokens = st_res.stdout.decode("utf-8", errors="replace").split("\0")
+                idx = 0
+                while idx < len(tokens):
+                    entry = tokens[idx]
+                    idx += 1
+                    if len(entry) < 4:
+                        continue
+                    status_xy = entry[:2]
+                    rel_path = entry[3:]
+                    x_flag = status_xy[0]
+                    if x_flag in ("R", "C"):
+                        idx += 1
+                    if status_xy == "!!" or "D" in status_xy:
+                        continue
+                    if x_flag not in (" ", "?") and is_secret_credential_file(qa_root / rel_path):
+                        _add_secret(rel_path)
+                        continue
+                    _add_qa_file(qa_root / rel_path, rel_path)
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.debug("Git discovery in stop-gate failed for %s: %s", qa_root, exc)
+    else:
+        for sub_name in ("tests", "pages"):
+            sub_dir = qa_root / sub_name
+            if not sub_dir.is_dir():
+                continue
+            for sub in sorted(sub_dir.rglob("*")):
+                if any(part in _STOP_SKIP_PARTS for part in sub.parts):
+                    continue
+                if sub.is_file():
+                    rel = sub.relative_to(qa_root).as_posix()
+                    _add_qa_file(sub, rel)
+
+    return qa_files, secrets
+
+
+def handle_stop_gate(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Run lightweight end-of-turn verification in active QA workspaces (fail-open on non-QA dirs)."""
+    if payload.get("continuationActive") is True:
+        return {"decision": "allow"}
+
+    term_reason = str(payload.get("terminationReason") or "NO_TOOL_CALL").strip().upper()
+    if term_reason != "NO_TOOL_CALL":
+        return {"decision": "allow"}
+
+    qa_roots = _collect_stop_qa_roots(payload)
+    if not qa_roots:
+        return {"decision": "allow"}
+
+    issues: List[str] = []
+    seen_issues = set()
+
+    def _add_issue(text: str) -> None:
+        if text not in seen_issues and len(issues) < 16:
+            seen_issues.add(text)
+            issues.append(text)
+
+    for qa_root in qa_roots:
+        gap_files: List[Path] = []
+        seen_gaps = set()
+
+        def _add_gap_file(gp: Path) -> None:
+            resolved = gp.resolve()
+            if resolved.is_file() and resolved not in seen_gaps:
+                seen_gaps.add(resolved)
+                gap_files.append(resolved)
+
+        state_candidates = sorted(
+            [qa_root / ".qa-state.json", *qa_root.glob(".qa-state-*.json")],
+            key=lambda p: p.name,
+        )
+        for sf in state_candidates:
+            if not sf.exists() or not sf.is_file() or sf.name.endswith(".bak"):
+                continue
+
+            had_state_issue = False
+            for viol in validate_qa_workflow_state(sf):
+                if getattr(viol, "severity", "BLOCK") == "BLOCK":
+                    _add_issue(f"[{getattr(viol, 'rule_id', 'QA-000')}] {sf.name}: {viol.error_message}")
+                    had_state_issue = True
+
+            try:
+                data = json.loads(sf.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                if not had_state_issue:
+                    _add_issue(f"[STATE] {sf.name}: Invalid JSON ({exc})")
+                continue
+
+            if not isinstance(data, dict):
+                continue
+
+            if not had_state_issue:
+                module_name = None if sf.name == ".qa-state.json" else data.get("module_name")
+                try:
+                    mgr = WorkflowStateManager(str(qa_root), module_name=module_name)
+                    mgr.state_file = sf
+                    integrity = mgr.validate_integrity(state=data)
+                    if not integrity.get("valid"):
+                        _add_issue(f"[STATE] {sf.name}: {integrity.get('reason', 'Invalid workflow state')}")
+                except (OSError, ValueError) as exc:
+                    logger.debug("State integrity check skipped for %s: %s", sf, exc)
+
+            artifacts = data.get("artifacts")
+            if isinstance(artifacts, dict):
+                gap_raw = artifacts.get("gap_analysis")
+                if isinstance(gap_raw, str) and gap_raw.strip():
+                    gap_p = Path(gap_raw.strip())
+                    if not gap_p.is_absolute():
+                        gap_p = qa_root / gap_p
+                    _add_gap_file(gap_p)
+
+        for gp in sorted(qa_root.glob("*-gaps.md")):
+            _add_gap_file(gp)
+
+        for gap_file in gap_files:
+            res = verify_and_fix_report_images(gap_file, qa_root, auto_fix_links=False)
+            if not res.get("success"):
+                missing_imgs = res.get("missing_images", [])
+                missing_paths = [str(m.get("referenced_path", "")) for m in missing_imgs[:3] if m.get("referenced_path")]
+                if not missing_paths and res.get("error"):
+                    missing_paths = [str(res["error"])]
+                _add_issue(f"[EVIDENCE] {gap_file.name}: missing/invalid screenshot(s): {', '.join(missing_paths)}")
+
+        qa_files, secret_rels = _discover_dirty_qa_files_and_secrets(qa_root)
+        for rel in secret_rels:
+            _add_issue(f"[SEC-003] Secret/auth file staged or tracked in Git: {rel} (run: git rm --cached {rel})")
+
+        for fp in qa_files:
+            try:
+                rel_display = fp.relative_to(qa_root).as_posix()
+            except ValueError:
+                rel_display = fp.name
+            block_viols = [v for v in lint_file(fp) if getattr(v, "severity", "BLOCK") == "BLOCK"]
+            grouped_rules: Dict[str, Tuple[str, List[int]]] = {}
+            for viol in block_viols:
+                rid = getattr(viol, "rule_id", "GENERAL") or "GENERAL"
+                if rid not in grouped_rules:
+                    if len(grouped_rules) >= 3:
+                        continue
+                    grouped_rules[rid] = (viol.error_message, [viol.line])
+                else:
+                    grouped_rules[rid][1].append(viol.line)
+            for rid, (msg, lines) in grouped_rules.items():
+                line_str = ", ".join(f"L{ln}" for ln in lines[:5])
+                _add_issue(f"[{rid}] {rel_display} ({line_str}): {msg}")
+
+    if not issues:
+        return {"decision": "allow"}
+
+    return {
+        "decision": "continue",
+        "reason": (
+            "[QA Stop Verification Gate] Resolve the following blocking issue(s) before ending your turn:\n- "
+            + "\n- ".join(issues[:8])
+        ),
+    }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Read Antigravity hook payload from stdin and print JSON result (fail-open on errors)."""
     args = list(sys.argv[1:] if argv is None else argv)
@@ -425,6 +684,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             output = handle_session_start(payload)
         elif mode == "pre-tool-guard":
             output = handle_pre_tool_guard(payload)
+        elif mode == "stop-gate":
+            output = handle_stop_gate(payload)
         else:
             output = fallback
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
