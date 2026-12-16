@@ -22,15 +22,15 @@ description: Maps entry points, cycle-safe AST call trees, and non-IT Mermaid fl
 * **Method Reuse Discovery:** Run `qa-agent discover "<action_name>" --repo "<repo_path>"` (defaults to `--level 2`; supports `--level 4` on demand and deterministic fallback across Page Object dirs) to classify candidates into: `DIRECT_REUSE`, `CONDITIONAL_REUSE`, `NOT_REUSABLE`, `NOT_FOUND`.
 
 ## 3. Execution Steps
-1. **Incremental Cache:** If `git rev-parse HEAD` / source hashes match `.qa-state*.json` and `module-context.md` exists, reuse cached context (0 tokens).
+1. **Incremental Cache:** If `git rev-parse HEAD` / source hashes match `.qa-state*.json` and `reports/<module>/module-context.md` exists, reuse cached context (0 tokens).
 2. **Verify & Refresh Graph:** Check `codegraph --version` (halt and ask user before static fallback if missing), then run `codegraph sync <repo-path>` and trace chains via `codegraph path "<Entry>" "<Target>"`.
 3. **Extract & Tag Facts:** Inspect L2 signatures first (L4 only for high-risk logic) and label every fact: `[CODE-CONFIRMED]`, `[DOC-CONFIRMED]`, `[RUNTIME-CONFIRMED]`, `[INFERRED]`, or `[UNKNOWN]`.
-4. **Export `module-context.md` & Transition:**
+4. **Export `reports/<module>/module-context.md` & Transition:**
    * Success: `qa-agent state transition GAP_ANALYSIS "Completed CodeGraph context discovery"`.
    * Truncated/blocked: `qa-agent state transition DISCOVERY_INCOMPLETE "<cause & untraversed nodes>"` (confirm with user before proceeding).
 
 ## 4. Mandatory Operational Business & Technical Flowchart Specification (Mermaid)
-Every `module-context.md` follows `references/module-context-template.md` (`qa-agent path references/module-context-template.md`) and answers the **Three Golden Questions** upfront in **plain, non-IT Vietnamese**:
+Every `reports/<module>/module-context.md` follows `references/module-context-template.md` (`qa-agent path references/module-context-template.md`) and answers the **Three Golden Questions** upfront in **plain, non-IT Vietnamese**:
 1. **Module này dùng để làm gì?** (Business purpose & core capabilities)
 2. **Ai dùng?** (User personas, roles, system actors)
 3. **Luồng hoạt động ra sao?** (Verified `flowchart TD` Mermaid diagram):

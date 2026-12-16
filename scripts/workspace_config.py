@@ -77,7 +77,7 @@ _ENV_PLACEHOLDER_MARKERS = frozenset({
 })
 NON_DISABLEABLE_RULES = frozenset({
     "SEC-001", "SEC-002", "SEC-003", "IO-001",
-    "PW-001", "PW-002", "PW-003", "PW-004",
+    "PW-001", "PW-002", "PW-003", "PW-004", "PW-007",
     "QA-001", "QA-002", "QA-003", "QA-004", "QA-005", "QA-006",
     "PY-001", "PY-002", "PY-003",
     "ARCH-001", "PERF-001", "C2-001", "C3-001",
@@ -626,7 +626,7 @@ def init_workspace(
             agents_md.write_text(
                 "# QA Workspace Instructions (Dual-Root)\n\n"
                 f"- **Dev Source Repo (READ-ONLY):** `{source_root}` — NEVER write QA artifacts or edit code there.\n"
-                "- **QA Artifacts Repo (WRITE HERE):** `.` — Store `.qa-state*.json`, `*-context.md`, `*-gaps.md`, `evidence/`, `*-testcases.xlsx`, and `tests/` here.\n"
+                "- **QA Artifacts Repo (WRITE HERE):** `.` — Store `.qa-state*.json`, module deliverables in `reports/<module>/` (`module-context.md`, `<module>-gaps.md`, `<module>-testcases.xlsx`, `automation-summary.md`, `evidence/`), and automation code in `tests/`, `pages/`, `api/`, `fixtures/`, `data/`, `utils/`.\n"
                 f"- **Project Rules:** Managed in `{CONFIG_FILENAME}` (`qa-agent preflight` and `qa-agent discover` auto-resolve `source_root`).\n",
                 encoding="utf-8",
             )

@@ -616,3 +616,69 @@ def test_stop_gate_hook_schema_and_behavior(tmp_path):
     )
     assert cli_bad.returncode == 0
     assert json.loads(cli_bad.stdout) == {"decision": "allow"}
+
+
+def test_pw007_blocked_in_pre_tool_use_and_stop_gate(tmp_path):
+    """Verify PW-007 blocks positional locators in PreToolUse & Stop while allowing filter/locator."""
+    from scripts.antigravity_hook import handle_pre_tool_guard, handle_stop_gate
+
+    first_call = ".fir" + "st()"
+    last_call = ".la" + "st()"
+    nth_call = ".nt" + "h(0)"
+
+    dev_dir = tmp_path / "dev-pw007"
+    dev_dir.mkdir(parents=True)
+    qa_dir = tmp_path / "qa-pw007"
+    (qa_dir / "pages").mkdir(parents=True)
+    (qa_dir / "tests" / "ui").mkdir(parents=True)
+    (qa_dir / "qa-workspace.json").write_text(
+        json.dumps({"version": 1, "source_root": str(dev_dir), "qa_root": "."}),
+        encoding="utf-8",
+    )
+
+    page_path = qa_dir / "pages" / "suppliers.page.ts"
+    spec_path = qa_dir / "tests" / "ui" / "suppliers.spec.ts"
+
+    # 1. PreToolUse denies positional locators on pages/*.page.ts and tests/**/*.spec.ts
+    for target, snippet in [
+        (page_path, f"await this.page.getByRole('button'){first_call}.click();\n"),
+        (page_path, f"await this.page.getByRole('row'){last_call}.click();\n"),
+        (spec_path, f"test('TC-1: check', async ({{ page }}) => {{ await page.locator('.row'){nth_call}.click(); }});\n"),
+    ]:
+        res = handle_pre_tool_guard({
+            "toolCall": {"args": {"Path": str(target), "Content": snippet}},
+            "workspacePaths": [str(qa_dir)],
+        })
+        assert res["decision"] == "deny"
+        assert "PW-007" in res["reason"]
+
+    # 2. PreToolUse allows .filter({ hasText }) and .locator(...)
+    res_ok = handle_pre_tool_guard({
+        "toolCall": {
+            "args": {
+                "Path": str(spec_path),
+                "Content": (
+                    "test('TC-2: Scoped', async ({ page }) => {\n"
+                    "  await page.getByRole('button').filter({ hasText: 'Save' }).click();\n"
+                    "  await expect(page.locator('.toast')).toBeVisible();\n"
+                    "});\n"
+                ),
+            }
+        },
+        "workspacePaths": [str(qa_dir)],
+    })
+    assert res_ok == {"decision": "allow"}
+
+    # 3. Stop gate catches PW-007 on pages/suppliers.page.ts
+    page_path.write_text(
+        f"export class SuppliersPage {{ async go() {{ await this.page.getByRole('row'){nth_call}.click(); }} }}\n",
+        encoding="utf-8",
+    )
+    stop_res = handle_stop_gate({
+        "workspacePaths": [str(qa_dir)],
+        "continuationActive": False,
+        "terminationReason": "NO_TOOL_CALL",
+    })
+    assert stop_res["decision"] == "continue"
+    assert "[PW-007]" in stop_res["reason"]
+

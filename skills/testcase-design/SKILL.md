@@ -8,7 +8,7 @@ description: Designs coverage-first ISTQB test cases (EP, BVA, State, Decision T
 ## 1. Purpose, Triggers & References
 * **Purpose:** Derive high-leverage test cases organically from verified requirements, AST branches, and Step 3 findings using **Coverage-First, Risk-Tiered ISTQB Techniques (Option C — zero fixed count quotas)** in accessible business Vietnamese.
 * **Triggers:** Entering `TESTCASE_GENERATION` after Step 3 (or Gate 1 resolution).
-* **Inputs:** `module-context.md`, `<module>-gaps.md`, `.qa-state*.json`.
+* **Inputs:** `reports/<module>/module-context.md`, `reports/<module>/<module>-gaps.md`, `.qa-state*.json`.
 * **References** *(resolve via `qa-agent path <rel-path>`)*: `references/risk-based-coverage-matrix.md`, `references/severity-guidelines.md`, `references/testcase-quality-checklist.md`, `references/business-terminology-guide.md`, `references/traceability-guide.md`.
 
 ## 2. Coverage-First ISTQB Activation (Option C)
@@ -26,6 +26,6 @@ description: Designs coverage-first ISTQB test cases (EP, BVA, State, Decision T
 * **Exact 13-Column JSON Schema:** Inspect canonical Vietnamese field examples via `qa-agent export-testcases --schema` (includes `path_ref`).
 
 ## 4. Grey-Box Path Coverage, Traceability & Transition
-1. **Basis Paths:** Run `qa-agent path-coverage --analyze module-context.md` to compute $V(G)$ and enumerate `PATH-01`, `PATH-02`... Cover every feasible path (justify impossible branches in `infeasible_paths`). Merge overlapping White-Box and Black-Box flows into ONE case carrying both refs, and add distinct Black-Box BVA/EP/Decision Table cases so `total_unique_testcases > white_box_baseline_count`.
+1. **Basis Paths:** Run `qa-agent path-coverage --analyze reports/<module>/module-context.md` to compute $V(G)$ and enumerate `PATH-01`, `PATH-02`... Cover every feasible path (justify impossible branches in `infeasible_paths`). Merge overlapping White-Box and Black-Box flows into ONE case carrying both refs, and add distinct Black-Box BVA/EP/Decision Table cases so `total_unique_testcases > white_box_baseline_count`.
 2. **Bidirectional Traceability (`references/traceability-guide.md`):** Enforce `orphan_requirements == 0`, `orphan_testcases == 0` (every case cites a verified spec/gap/AST symbol), and `duplicate_groups == 0` (validated at Step 5 via `qa-agent traceability` & `qa-agent path-coverage`).
 3. **Transition State:** `qa-agent state transition TESTCASE_REVIEW "Generated coverage-first Vietnamese test suite with 100% traceability"`. If severe spec ambiguity blocks design, route back to Step 2.

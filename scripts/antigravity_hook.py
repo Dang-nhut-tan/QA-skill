@@ -25,6 +25,7 @@ from scripts.lint_test_code import (
     SECRET_PATTERN,
     ENV_VAR_PATTERN,
     FOCUSED_TEST_PATTERN,
+    POSITIONAL_LOCATOR_PATTERN,
     ASYNC_WEB_MATCHER_PATTERN,
     ASYNC_PAGE_ACTION_PATTERN,
     lint_file,
@@ -42,8 +43,15 @@ from scripts.workspace_config import (
 
 logger = logging.getLogger(__name__)
 
-_TEST_FILE_SUFFIXES = (".spec.ts", ".spec.js", ".test.ts", ".test.js", ".page.ts", ".page.js")
-_TEST_DIR_MARKERS = ("/tests/repro/", "/tests/guards/", "/tests/pages/", "/tests/fixtures/")
+_TEST_FILE_SUFFIXES = (
+    ".spec.ts", ".spec.js", ".test.ts", ".test.js", ".page.ts", ".page.js",
+    ".client.ts", ".client.js", ".fixture.ts", ".fixture.js",
+    ".factory.ts", ".factory.js", ".model.ts", ".model.js",
+)
+_TEST_DIR_MARKERS = (
+    "/tests/repro/", "/tests/guards/", "/tests/pages/", "/tests/fixtures/",
+    "/fixtures/", "/api/", "/data/factories/", "/data/models/", "/utils/",
+)
 _EXPECT_CALL_PATTERN = re.compile(r"\bexpect(?:\s*\.\s*(?:soft|poll))?\s*\(")
 _EXPECT_PREFIX_PATTERN = re.compile(r"(?P<prefix>.*?)\bexpect(?:\s*\.\s*(?:soft|poll))?\s*\(")
 
@@ -341,6 +349,8 @@ def _scan_snippet_violations(
                         add_hit("PW-002", "Missing 'await' before async Playwright operation", idx)
             if "PW-004" not in disabled and FOCUSED_TEST_PATTERN.search(scan_line):
                 add_hit("PW-004", "Focused test (.only) is prohibited", idx)
+            if "PW-007" not in disabled and POSITIONAL_LOCATOR_PATTERN.search(scan_line):
+                add_hit("PW-007", "Positional locator (.first(), .last(), .nth()) is prohibited; use container scoping or .filter({ hasText })", idx)
 
         secret_match = SECRET_PATTERN.search(scan_line)
         if secret_match and not ENV_VAR_PATTERN.search(scan_line):
@@ -464,7 +474,7 @@ def _is_qa_lint_candidate(rel_posix: str) -> bool:
     if is_qa_test_file(norm):
         return True
     marker_norm = norm if norm.startswith("/") else f"/{norm}"
-    if any(folder in marker_norm for folder in ("/tests/", "/pages/", "/scripts/")):
+    if any(folder in marker_norm for folder in ("/tests/", "/pages/", "/api/", "/fixtures/", "/data/", "/utils/", "/scripts/")):
         return norm.endswith((".ts", ".tsx", ".js", ".mjs", ".py"))
     return False
 
@@ -532,7 +542,7 @@ def _discover_dirty_qa_files_and_secrets(qa_root: Path, max_files: int = 25) -> 
         except (OSError, subprocess.SubprocessError) as exc:
             logger.debug("Git discovery in stop-gate failed for %s: %s", qa_root, exc)
     else:
-        for sub_name in ("tests", "pages"):
+        for sub_name in ("tests", "pages", "api", "fixtures", "data", "utils"):
             sub_dir = qa_root / sub_name
             if not sub_dir.is_dir():
                 continue
@@ -621,7 +631,7 @@ def handle_stop_gate(payload: Dict[str, Any]) -> Dict[str, Any]:
                         gap_p = qa_root / gap_p
                     _add_gap_file(gap_p)
 
-        for gp in sorted(qa_root.glob("*-gaps.md")):
+        for gp in sorted([*qa_root.glob("*-gaps.md"), *qa_root.glob("reports/*/*-gaps.md")]):
             _add_gap_file(gp)
 
         for gap_file in gap_files:

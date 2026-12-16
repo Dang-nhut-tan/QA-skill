@@ -2,15 +2,16 @@
 
 Enforced by `qa-agent quality-gate <files>` (`scripts/quality_gate.py`) across 5 groups (`BLOCK` rules are non-disableable except opt-in `PW-006`).
 
-## Group A: Playwright Testing Standards (`PW-001` to `PW-006`)
+## Group A: Playwright Testing Standards (`PW-001` to `PW-007`)
 | Rule | Level | Violation Trigger | Remediation |
 | :--- | :---: | :--- | :--- |
 | **PW-001** `ZERO_SLEEP_VIOLATION` | BLOCK | `waitForTimeout()`, `time.sleep()`, `setTimeout()`, `waitForLoadState('networkidle')` | Use web-first assertions (`await expect(loc).toBeVisible()`) or `expect.poll()`. |
 | **PW-002** `FLOATING_PROMISE_VIOLATION` | BLOCK | Un-awaited async Playwright actions/assertions (`click`, `fill`, `goto`, `toBeVisible`) | Prefix all async actions and `expect(...)` checks with `await`. |
 | **PW-003** `TRACEABILITY_VIOLATION` | BLOCK | Test title missing `TC-xxx`, `GAP-xxx`, or `GUARD-xxx` | Prefix `test('TC-MOD-001: ...')`. |
 | **PW-004** `FOCUSED_TEST_VIOLATION` | BLOCK | `test.only()`, `it.only()`, or ungrounded `test.skip()` | Remove `.only` / ungrounded `.skip`. |
-| **PW-005** `LOCATOR_QUALITY_WARNING` | WARN | Absolute XPath (`//html/...`), deep DOM index chains, ungrounded `.nth()` | Use semantic locators (`getByRole`, `getByLabel`, `getByText`, `getByTestId`). |
+| **PW-005** `LOCATOR_QUALITY_WARNING` | WARN | Absolute XPath (`//html/...`), deep DOM index chains | Use semantic locators (`getByRole`, `getByLabel`, `getByText`, `getByTestId`). |
 | **PW-006** `NO_COMMENTS_VIOLATION` | BLOCK* | `//` or `/* */` comments outside string/template/regex literals (*opt-in via `qa-workspace.json` `quality_gate.no_comments: true`; directives allowed by default) | Express intent via descriptive identifiers and `await test.step('...', async () => {})`. |
+| **PW-007** `POSITIONAL_LOCATOR_VIOLATION` | BLOCK | `.first()`, `.last()`, or `.nth(...)` positional selectors (non-disableable) | Use container scoping (`modal.getByRole(...)`, `row.getByRole(...)`) or `.filter({ hasText: ... })`. |
 
 ## Group B: Security & Credential Protection (`SEC-001` to `SEC-003` — Non-Disableable)
 | Rule | Level | Violation Trigger | Remediation |

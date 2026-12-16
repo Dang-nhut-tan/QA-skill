@@ -18,7 +18,7 @@ description: Intakes QA requests, runs CodeGraph preflight, checks env without s
    * Inspect project stack and run `qa-agent preflight "<repo_path>"` (5-point check: CLI, repo markers, `.codegraph/codegraph.db`, SQLite integrity, index freshness).
    * Proceed on `READY` (or dual-root degraded AST mode with warning); halt with remediation on `BLOCKED`.
 3. **Environment & Zero-Plaintext-Secret Check:**
-   * Inspect `.env` / `.env.local` for non-sensitive metadata (`base_url`, `auth_method`, `has_admin_portal`). NEVER persist plaintext passwords/tokens in `.qa-state*.json`; ask the user to keep `BASE_URL`/`STAGING_URL`, `API_BASE_URL`, `TEST_USER`, `TEST_PASSWORD` in gitignored `.env.local` (via `qa-agent workspace set-env`) or runtime env vars.
+   * Inspect `.env` / `.env.local` for non-sensitive metadata (`base_url`, `auth_method`, `has_admin_portal`). NEVER persist plaintext passwords/tokens in `.qa-state*.json`; ask the user ONLY for `BASE_URL`/`STAGING_URL`, `TEST_USER`, `TEST_PASSWORD` in gitignored `.env.local` (via `qa-agent workspace set-env`), and auto-detect/fill `API_BASE_URL` & `AUTH_LOGIN_PATH` from `source_root`.
 4. **Industry Benchmark & Architecture Cache (Run-Once):**
    * **Mode Exemption:** SKIP completely in **`quick` mode**. In **`standard` mode**, MAY skip for simple internal CRUD screens without payments, RBAC, file uploads, external integrations, or multi-step flows. Mandatory for **`critical`** and complex `standard` workflows.
    * **Cache Check:** Check workspace root for `industry-benchmark-flows.md` (or `system-architecture-flows.md`):

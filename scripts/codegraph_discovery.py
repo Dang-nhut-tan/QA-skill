@@ -169,7 +169,7 @@ def evaluate_spec_completeness(spec_text: str) -> bool:
     has_quantitative = bool(re.search(r'(\d+\s*(phút|giờ|ngày|tháng|năm|vnđ|%|\$|ms|s|items|lần))|[><=!]=?', text_lower))
     return has_ac and has_quantitative
 
-PAGE_OBJECT_DIRS = ["tests/pages", "e2e/pages", "page-objects", "src/pages", "playwright/pages", "cypress/pages", "04-src/tests/pages", "admin/tests/pages"]
+PAGE_OBJECT_DIRS = ["pages", "api", "fixtures", "tests/pages", "e2e/pages", "page-objects", "src/pages", "playwright/pages", "cypress/pages", "04-src/tests/pages", "admin/tests/pages"]
 
 
 class BaseLanguageASTAdapter(ABC):

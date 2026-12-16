@@ -14,10 +14,10 @@ description: Verifies backend/API gaps via direct HTTP calls and embeds sanitize
 * **Host Platform Execution Branches:**
   * **Branch A: Dedicated Subagent Delegation (`api-investigator`):** Dispatch via `invoke_subagent`, collect sanitized proof (`scratch/api-response-<id>.json`), embed into `<module>-gaps.md`, and kill subagent via `manage_subagents(Action="kill", ConversationIds=[subagent_id])`.
   * **Branch B: Sequential Main Thread Execution (Single-Agent Fallback):** Primary agent calls Node.js `fetch`, `curl`, or Playwright `request` directly and records proof in `<module>-gaps.md` (never claim a subagent was spawned without tool-call evidence).
-* **Universal Evidence Guarantee:** Both branches produce identical verified HTTP proof in `<module>-gaps.md` + `scratch/api-response-<id>.json`, update `.qa-state.json`, and enforce the safety & cleanup rules below.
+* **Universal Evidence Guarantee:** Both branches produce identical verified HTTP proof in `reports/<module>/<module>-gaps.md` + `scratch/api-response-<id>.json`, update `.qa-state.json`, and enforce the safety & cleanup rules below.
 
 ## 2. Inputs & Prerequisites
-* API endpoints/routes from `module-context.md`, `GAP-xxx` list from Step 2, auth headers (`.env.local` / test fixtures; zero plaintext secrets in state), reachable Dev/Staging API, Node.js, and `@playwright/test`.
+* API endpoints/routes from `reports/<module>/module-context.md`, `GAP-xxx` list from Step 2, auth headers (`.env.local` / test fixtures; zero plaintext secrets in state), reachable Dev/Staging API, Node.js, and `@playwright/test`.
 
 ## 3. Core API Defect Taxonomy
 | Defect Code | Category | Root Cause & Failure Signature |
@@ -37,5 +37,5 @@ description: Verifies backend/API gaps via direct HTTP calls and embeds sanitize
 ## 5. State Transition
 *(If UI gaps still require Step 3A verification, transition via `qa-agent state transition RUNTIME_INVESTIGATION`; otherwise advance to testcase design:)*
 ```bash
-qa-agent state step-complete TESTCASE_GENERATION --artifact gap_analysis=<module-name>-gaps.md "API gaps verified with live HTTP proof embedded in gaps report. Advancing to testcase design."
+qa-agent state step-complete TESTCASE_GENERATION --artifact gap_analysis=reports/<module>/<module>-gaps.md "API gaps verified with live HTTP proof embedded in gaps report. Advancing to testcase design."
 ```

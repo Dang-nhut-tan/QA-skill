@@ -141,8 +141,8 @@ DEEP_DOM_PATTERN = re.compile(
     r'''(?:\.locator|\.waitForSelector)\s*\(\s*['"][^'"]*?(?:>\s*[\w-]+\s*){3,}['"]''',
     re.IGNORECASE
 )
-UNGROUNDED_NTH_PATTERN = re.compile(
-    r'\.locator\([^)]+\)\.nth\s*\(\s*\d+\s*\)'
+POSITIONAL_LOCATOR_PATTERN = re.compile(
+    r'\.(?:first|last)\s*\(\s*\)|\.nth\s*\(\s*\d+\s*\)'
 )
 
 # Extended Verification Patterns (C2, C3, C5, Security, Concurrency)
@@ -527,15 +527,17 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
                     rule_id="PW-005",
                     remediation="Use semantic user-facing locators or scoped data-testid."
                 ))
-            elif UNGROUNDED_NTH_PATTERN.search(scan_line):
-                violations.append(LintViolation(
-                    idx,
-                    "LOCATOR_QUALITY_WARNING",
-                    f"Ungrounded index-based selector '.nth()' detected: '{stripped}'.",
-                    severity="WARNING",
-                    rule_id="PW-005",
-                    remediation="Filter by accessible role, label, or text instead of relying on DOM ordinal index."
-                ))
+
+        # Rule PW-007: Zero Positional Locators (.first(), .last(), .nth(N))
+        if is_js_ts and POSITIONAL_LOCATOR_PATTERN.search(scan_line):
+            violations.append(LintViolation(
+                idx,
+                "POSITIONAL_LOCATOR_VIOLATION",
+                f"Positional locator (.first(), .last(), or .nth()) detected: '{stripped}'. Ordinal index selectors are brittle.",
+                severity="BLOCK",
+                rule_id="PW-007",
+                remediation="Use container scoping (modal.getByRole(...), row.getByRole(...)) or .filter({ hasText: ... }) instead of positional selectors."
+            ))
 
         # Rule 6 (C3): Broken Attribute Selector Syntax
         if BROKEN_ATTR_SELECTOR_PATTERN.search(scan_line):

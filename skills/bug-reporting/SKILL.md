@@ -11,7 +11,7 @@ description: Drafts sanitized GitHub Issue & tracker-ready bug reports from <mod
 * **Ranh giới kiến trúc (On-Demand):** Skill này chỉ chạy theo yêu cầu người dùng. **Không** thay thế Bước 3 (Bước 3 vẫn nhúng bằng chứng trực tiếp trong `<module>-gaps.md` theo đúng luật hệ thống).
 
 ## 2. Nguồn đầu vào & Chống báo lỗi giả
-1. **Nguồn A — Từ QA Workflow (`<module>-gaps.md`, `evidence/`, Step 7 `automation-summary.md`):**
+1. **Nguồn A — Từ QA Workflow (`reports/<module>/<module>-gaps.md`, `reports/<module>/evidence/`, Step 7 `reports/<module>/automation-summary.md`):**
    * Chỉ lập phiếu `bug` cho các mục đã xác nhận lỗi (`CONFIRMED_BUG`, `[RUNTIME-CONFIRMED]`, hoặc `[CODE-CONFIRMED]` vi phạm nghiệp vụ / test fail thật ở Step 7).
    * **Cấm lập phiếu bug** cho `CONFIRMED_GUARD` (hệ thống chặn đúng). Nếu người dùng muốn ghi nhận mục `ADVISORY` / góp ý UX, đổi nhãn thành `enhancement` / `ux-improvement` thay vì `bug`.
 2. **Nguồn B — Từ mô tả rời rạc của Tester (text ngắn, ảnh, console log, stack trace, cURL/API response):**

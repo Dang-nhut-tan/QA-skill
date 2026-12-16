@@ -246,6 +246,55 @@ class TestQualityGateRegression(unittest.TestCase):
         finally:
             state_path.unlink(missing_ok=True)
 
+    # 16. PW-007 blocks positional locators and default quality-gate scans layered QA dirs
+    def test_16_pw007_blocks_positional_locators_and_scans_layered_dirs(self):
+        first_call = ".fir" + "st()"
+        last_call = ".la" + "st()"
+        nth_call = ".nt" + "h(0)"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            for d in ("pages", "api", "fixtures", "data", "utils", "tests/ui"):
+                (ws / d).mkdir(parents=True, exist_ok=True)
+
+            bad_page = ws / "pages" / "suppliers.page.ts"
+            bad_page.write_text(
+                f"export class SuppliersPage {{\n"
+                f"  async pick() {{\n"
+                f"    await this.page.getByRole('button'){first_call}.click();\n"
+                f"    await this.page.getByRole('row'){last_call}.click();\n"
+                f"    await this.page.locator('.row'){nth_call}.click();\n"
+                f"  }}\n"
+                f"}}\n",
+                encoding="utf-8",
+            )
+            bad_fixture = ws / "fixtures" / "suppliers.fixture.ts"
+            bad_fixture.write_text(
+                f"export const f = async ({{ page }}) => {{ await page.getByRole('button'){nth_call}.click(); }};\n",
+                encoding="utf-8",
+            )
+            good_spec = ws / "tests" / "ui" / "suppliers.spec.ts"
+            good_spec.write_text(
+                "test('TC-SUP-001: Scoped filter and css locator allowed', async ({ page }) => {\n"
+                "  const modal = page.getByRole('dialog');\n"
+                "  await modal.getByRole('button').filter({ hasText: 'Save' }).click();\n"
+                "  await expect(page.locator('.toast-success')).toBeVisible();\n"
+                "});\n",
+                encoding="utf-8",
+            )
+
+            # Default run (target_paths=None) discovers pages/ and fixtures/
+            code_bad, rep_bad = run_quality_gate(workspace_root=ws)
+            self.assertEqual(code_bad, 1)
+            page_viols = rep_bad["results"][str(bad_page.relative_to(ws))]
+            pw007_hits = [v for v in page_viols if v.get("rule_id") == "PW-007" and v.get("severity") == "BLOCK"]
+            self.assertEqual(len(pw007_hits), 3)
+            self.assertIn(str(bad_fixture.relative_to(ws)), rep_bad["results"])
+
+            # Good spec with .filter({ hasText }) and .locator(...) has 0 PW-007 and 0 BLOCK
+            code_good, rep_good = run_quality_gate(target_paths=[good_spec], workspace_root=ws)
+            self.assertEqual(code_good, 0)
+            self.assertEqual(rep_good["block_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

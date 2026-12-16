@@ -280,8 +280,8 @@ def run_quality_gate(
                 report["error"] = f"Target path does not exist: {p}"
                 return (2, report)
     else:
-        # Default: check project scripts, skills, and tests inside the active workspace
-        for sub_dir in ["scripts", "tests", "skills"]:
+        # Default: check project scripts, skills, tests, and layered QA dirs inside the active workspace
+        for sub_dir in ["scripts", "tests", "skills", "pages", "api", "fixtures", "data", "utils"]:
             d = ws_root / sub_dir
             if d.exists():
                 for sub in d.rglob("*"):

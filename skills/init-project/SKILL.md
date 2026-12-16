@@ -38,9 +38,9 @@ qa-agent workspace init --source "<dev_repo>" --dir "<qa_repo>" --write-agents-m
 
 * **Post-Init Credential Handling (when `--write-env` was selected):**
   * **Option 1 (`(Recommended)` private entry):** Provide a clickable `file:///` link to `<qa_repo>/.env.local` and instruct the user to run `qa-agent workspace set-env --dir "<qa_repo>"` (hidden password prompt) or edit `.env.local` directly before Step 3 (`playwright-investigation`) so Playwright can log in and capture annotated screenshots.
-  * **Option 2 (guided chat entry):** Explicitly warn the user to supply **ONLY local/test/staging** accounts (NEVER production or personal passwords). Ask for `BASE_URL`, optional `API_BASE_URL`, `AUTH_LOGIN_PATH`, `TEST_USER`, and `TEST_PASSWORD`, then save them safely via stdin:
+  * **Option 2 (guided chat entry):** Explicitly warn the user to supply **ONLY local/test/staging** accounts (NEVER production or personal passwords). **ONLY ask the user for:** target URL (`BASE_URL` / `STAGING_URL`) and test credentials (`TEST_USER`, `TEST_PASSWORD`). **Auto-detect & fill `API_BASE_URL` and `AUTH_LOGIN_PATH` yourself** by inspecting `<dev_repo>` (`.env.example`, `vite.config.*`, `next.config.*`, router login route, backend port) — do NOT ask the user for those — then save everything safely via stdin:
     ```powershell
-    "<TEST_PASSWORD>" | qa-agent workspace set-env --dir "<qa_repo>" --base-url "<url>" --api-url "<api>" --login-path "<path>" --user "<user>" --password-stdin
+    "<TEST_PASSWORD>" | qa-agent workspace set-env --dir "<qa_repo>" --base-url "<url>" --api-url "<auto_api>" --login-path "<auto_login_path>" --user "<user>" --password-stdin
     ```
     **NEVER** echo the plaintext password back in chat and **NEVER** write credentials into `qa-workspace.json` or `.qa-state*.json`.
 

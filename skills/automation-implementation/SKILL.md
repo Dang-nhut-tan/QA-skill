@@ -29,10 +29,19 @@ description: Enforces Gate 2 SHA-256 approval, reuses POMs via CodeGraph, and wr
 5. **C5 (Zero Floating Promises):** Every async Playwright action and `expect(...)` MUST be `await`-ed.
 6. **C6 (Production Safety & Teardown):** Auto-mutate only `local`/`test`/`staging` (HALT on Production); prefix data `[QA-TEST]`/`qa_<ts>_<uuid>`; clean up via per-test `test.extend()` `try/finally` fixtures; mask credentials; cap concurrency ≤ 5.
 
-### 4.2. Senior Playwright POM Architecture
-* **Auth (`storageState`):** Authenticate once in `tests/setup/auth.setup.ts` → `playwright/.auth/<role>.json` (gitignored); use `browser.newContext({ storageState })` for multi-role RBAC.
-* **Fixtures & Components:** Inject `BasePage` POMs (`readonly Locator`) and seeded entities via `tests/fixtures/index.ts`; keep locators/actions in `pages/`/`components/` and `expect()` assertions in `specs/`.
-* **Readable & Anti-Flake:** Map Excel steps to `await test.step(...)`; use `expect.soft()` and `expect.poll()` (never `waitForTimeout`, `networkidle`, or `waitForSelector`).
+### 4.2. Senior Playwright POM & Layered Architecture
+* **Standard QA Layout** *(match existing repo layout if already established)*:
+  * `tests/ui/<module>/*.spec.ts` — UI specs (`expect()` assertions + `await test.step(...)`)
+  * `tests/api/<module>/*.spec.ts` — API contract & validation specs
+  * `tests/authorization/*.spec.ts` — RBAC & unauthenticated access specs
+  * `tests/setup/auth.setup.ts` — one-time login → `playwright/.auth/<role>.json` (gitignored); use `browser.newContext({ storageState })` for multi-role RBAC
+  * `pages/<module>.page.ts` — Page Objects (`readonly Locator`, user actions only; no `expect()`)
+  * `api/<module>.client.ts` — typed API request helpers (seeding, teardown, API assertions)
+  * `fixtures/<module>.fixture.ts` — `test.extend()` injecting POMs, API clients, and `try/finally` cleanup
+  * `data/factories/<module>.factory.ts` & `data/models/<module>.model.ts` — `[QA-TEST]`/`qa_<ts>` payload builders & TS interfaces
+  * `utils/random-generator.ts` & `utils/environment-validator.ts` — dynamic IDs & non-production URL guard
+* **Readable, Scoped & Anti-Flake:** Map Excel steps to `await test.step(...)`; use `expect.soft()` and `expect.poll()` (never `waitForTimeout`, `networkidle`, or `waitForSelector`). Prioritize semantic locators (`getByRole` → `getByLabel` → `getByPlaceholder` → `getByText` → `getByTestId`).
+* **Zero Positional Locators (`PW-007`):** In `pages/*.page.ts` and `tests/**/*.spec.ts`, **NEVER** use `.first()`, `.last()`, or `.nth(...)` to select elements by position; use container scoping (`modal.getByRole(...)`, `row.getByRole(...)`) or `.filter({ hasText: ... })` instead.
 * **No-Comments Opt-In (`PW-006`):** If `qa-workspace.json` sets `quality_gate.no_comments: true`, omit `//` and `/* */` comments in `.spec.*`/`.page.*` files.
 
 ### 4.3. Minimal Contrastive Patterns (DO vs. DON'T)
