@@ -11,6 +11,7 @@ description: Audits code AST against specs and benchmarks for UX/technical risks
 * **Inputs:** `reports/<module>/module-context.md` (Step 1), `industry-benchmark-flows.md` / `system-architecture-flows.md` (Step 0), specs (if any), `.qa-state*.json`.
 
 ## 2. Analytical Protocol
+0. **Zero-Token Static Hotspot Pre-Scan:** Run `qa-agent scan-bugs <module_paths> --compact` first to pinpoint `BUG-PAT-01..07` (truthy/coercion traps, partial-update clobbering, IDOR asymmetry, ignored filters/unallowlisted sort, early-return loading locks, Unicode slug/CSV traps, `.find()` null-deref) and inspect targeted L4 slices (`<= 60` lines) instead of reading whole files blindly.
 1. **Six Discrepancy Categories:**
    * `Requirement Ambiguity`, `Potential Implementation Defect`, `Missing Documentation`, `Environment / Test Data Limitation`, `Architectural / Cross-System Inconsistency` (cross-referencing `system-architecture-flows.md`), and `Industry Benchmark Discrepancy & Domain Blindspot` (điểm bất cập / điểm mù cross-referencing `industry-benchmark-flows.md`).
 2. **Benchmark Triaging & Grounding:**

@@ -279,3 +279,77 @@ def test_p1_hooks_eval_annotate_helper_and_skill_contracts(tmp_path):
     assert "codegraph sync" in cg_skill
     api_skill = (PROJECT_ROOT / "skills" / "api-investigation" / "SKILL.md").read_text(encoding="utf-8")
     assert "401" in api_skill and "409" in api_skill
+
+
+def test_scan_bugs_detects_bug_pat_01_to_07_and_qa003_evidence_guard(tmp_path):
+    """Verify zero-token bug_scanner catches BUG-PAT-01..07 cleanly and QA-003 accepts evidence proof."""
+    from scripts.bug_scanner import scan_source_text, scan_targets
+    from scripts.quality_gate import validate_qa_workflow_state
+
+    sample_bad = (
+        "const [imageUrl, setImageUrl] = useState([]);\n"
+        "export async function updateProduct(req, res) {\n"
+        "  if (!imageUrl) return;\n"
+        "  if (data.originalPrice < data.price) return;\n"
+        "  const safePrice = Math.max(0, Number(req.body.price));\n"
+        "  const nextStatus = body.status || 'show';\n"
+        "  const list = await prisma.order.findMany({ where: { ownerId: req.user.id } });\n"
+        "  const one = await prisma.order.findUnique({ where: { id: req.params.id } });\n"
+        "  const { q } = req.query;\n"
+        "  const rows = await prisma.order.findMany({ orderBy: { [sort]: 'asc' } });\n"
+        "  setIsSubmitting(true);\n"
+        "  if (!req.body.title) return;\n"
+        "  const slug = data.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');\n"
+        "  const csv = rows.map(r => [r.name, r.note].join(','));\n"
+        "  const pt = points.find(x => x.id === id);\n"
+        "  console.log(pt.name);\n"
+        "}\n"
+    )
+    hits = scan_source_text(sample_bad, "src/pages/ProductAdmin.tsx")
+    hit_ids = {h["pattern_id"] for h in hits}
+    for expected in ("BUG-PAT-01", "BUG-PAT-02", "BUG-PAT-03", "BUG-PAT-04", "BUG-PAT-05", "BUG-PAT-06", "BUG-PAT-07"):
+        assert expected in hit_ids, f"Missing {expected} in {hit_ids}"
+
+    clean_file = tmp_path / "clean.ts"
+    clean_file.write_text(
+        "export function formatName(name: string): string {\n"
+        "  const clean = name.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');\n"
+        "  return clean.trim();\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    clean_rep = scan_targets([clean_file], base_root=tmp_path)
+    assert clean_rep["total_hotspots"] == 0
+
+    cli_res = subprocess.run(
+        [sys.executable, "-B", "-m", "scripts.cli", "scan-bugs", str(clean_file), "--compact"],
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert cli_res.returncode == 0
+    assert "[SCAN-BUGS]" in cli_res.stdout
+
+    # QA-003 accepts guards backed by evidence or report_path without tests/guards/*.spec.ts
+    st_ok = tmp_path / ".qa-state-ok.json"
+    st_ok.write_text(
+        json.dumps({
+            "current_state": "GAP_ANALYSIS",
+            "guards": [{"id": "GUARD-001", "title": "Auth guard", "evidence": "401 verified"}],
+            "artifacts": {},
+        }),
+        encoding="utf-8",
+    )
+    assert not any(v.rule_id == "QA-003" for v in validate_qa_workflow_state(st_ok))
+
+    st_bad = tmp_path / ".qa-state-bad.json"
+    st_bad.write_text(
+        json.dumps({
+            "current_state": "GAP_ANALYSIS",
+            "guards": [{"id": "GUARD-002", "title": "Unproven guard"}],
+            "artifacts": {},
+        }),
+        encoding="utf-8",
+    )
+    assert any(v.rule_id == "QA-003" for v in validate_qa_workflow_state(st_bad))

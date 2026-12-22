@@ -12,9 +12,9 @@ Core invariants live in `rules/AGENTS.md`; load `skills/<name>/SKILL.md` on dema
 * **Step 1 (`codegraph-context-discovery`):** `module-context.md` with cycle-safe AST graph & non-IT Mermaid flowchart.
 * **Step 2 (`requirement-gap-analysis`):** Numbered `<module>-gaps.md` for UX & technical risks.
 * **Step 3 (`playwright-investigation`, `api-investigation`):** Live verification via **Playwright Hybrid (CLI Primary + MCP Fallback)** & direct API; embed 2–3 red-annotated `evidence/` screenshots + proof directly in `<module>-gaps.md`.
-* **Step 4–5 (`testcase-design`, `testcase-review-export`):** Risk-tiered ISTQB (S/M/L, zero fixed quotas), traceability/path-coverage gate, 3-sheet Excel -> **Human Gate 2**.
-* **Step 6 (`automation-readiness`, `automation-implementation`):** `read-approved --ready-only -o` -> CodeGraph POM reuse -> `quality-gate --compact`.
-* **Step 7 (`test-execution-debugging`, `continuous-learning`):** CLI test run, <= 2 auto-repairs, `qa-agent learn`.
+* **Step 4–5 (`testcase-design`):** Risk-tiered ISTQB (S/M/L, zero fixed quotas), traceability/path-coverage gate, 3-sheet Excel -> **Human Gate 2**.
+* **Step 6 (`automation-implementation`):** Gate 2 SHA-256 + `read-approved --ready-only -o` -> CodeGraph POM reuse -> `quality-gate --compact`.
+* **Step 7 (`test-execution-debugging`):** CLI test run, <= 2 auto-repairs, `qa-agent learn` (via `workflow-orchestrator`).
 * **Utilities:** `init-project` (dual-root `qa-agent workspace init`) | `bug-reporting` (tracker-ready Markdown from `<module>-gaps.md`).
 
 ## 3. Resuming from Checkpoints

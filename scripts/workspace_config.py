@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -34,7 +35,30 @@ DEFAULT_COMMENT_SUFFIXES: Tuple[str, ...] = (
     ".test.js",
     ".page.ts",
     ".page.js",
+    ".client.ts",
+    ".client.js",
+    ".fixture.ts",
+    ".fixture.js",
+    ".factory.ts",
+    ".factory.js",
+    ".model.ts",
+    ".model.js",
+    ".setup.ts",
+    ".setup.js",
 )
+
+
+def is_comment_checked_path(target: Any, suffixes: Tuple[str, ...]) -> bool:
+    """Return True when target matches comment_check_suffixes or is a JS/TS file under utils/."""
+    if not suffixes:
+        return False
+    norm = str(target).replace("\\", "/").strip().lower()
+    if norm.endswith(suffixes):
+        return True
+    if norm.endswith((".ts", ".tsx", ".js", ".mjs")):
+        parts = [p for p in norm.split("/") if p]
+        return "utils" in parts
+    return False
 REQUIRED_GITIGNORE_ENTRIES: Tuple[str, ...] = (
     "node_modules/",
     "playwright-report/",
@@ -586,6 +610,81 @@ def write_env_files(
     return env_local, env_example
 
 
+DEFAULT_TSCONFIG: Dict[str, Any] = {
+    "compilerOptions": {
+        "target": "ES2022",
+        "module": "CommonJS",
+        "esModuleInterop": True,
+        "strict": True,
+        "skipLibCheck": True,
+        "noEmit": True,
+        "types": ["node"],
+    }
+}
+
+
+def install_playwright_local(target_dir: Path, install_browser: bool = True) -> Tuple[bool, str]:
+    """Bootstrap local `package.json`, `@playwright/test`, `dotenv`, `typescript`, `@types/node`, `tsconfig.json`, and Chromium."""
+    target_dir = target_dir.resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    npm_bin = shutil.which("npm")
+    if not npm_bin:
+        return False, "npm not found on PATH"
+
+    try:
+        if not (target_dir / "package.json").is_file():
+            res_init = subprocess.run(
+                [npm_bin, "init", "-y"],
+                cwd=str(target_dir),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if res_init.returncode != 0:
+                err = (res_init.stderr or res_init.stdout or "npm init failed").strip().splitlines()[0][:120]
+                return False, f"npm init -y failed: {err}"
+
+        pw_pkg_dir = target_dir / "node_modules" / "@playwright" / "test"
+        ts_pkg_dir = target_dir / "node_modules" / "typescript"
+        types_node_dir = target_dir / "node_modules" / "@types" / "node"
+        if not (pw_pkg_dir.is_dir() and ts_pkg_dir.is_dir() and types_node_dir.is_dir()):
+            res_pkg = subprocess.run(
+                [npm_bin, "install", "-D", "@playwright/test", "dotenv", "typescript", "@types/node"],
+                cwd=str(target_dir),
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            if res_pkg.returncode != 0:
+                err = (res_pkg.stderr or res_pkg.stdout or "npm install failed").strip().splitlines()[0][:120]
+                return False, f"npm install -D @playwright/test dotenv typescript @types/node failed: {err}"
+
+        tsconfig_path = target_dir / "tsconfig.json"
+        if not tsconfig_path.exists():
+            tsconfig_path.write_text(
+                json.dumps(DEFAULT_TSCONFIG, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+
+        if install_browser:
+            npx_bin = shutil.which("npx")
+            if npx_bin:
+                res_br = subprocess.run(
+                    [npx_bin, "playwright", "install", "chromium"],
+                    cwd=str(target_dir),
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                )
+                if res_br.returncode != 0:
+                    err = (res_br.stderr or res_br.stdout or "browser install failed").strip().splitlines()[0][:120]
+                    return False, f"npx playwright install chromium failed: {err}"
+
+        return True, "Playwright CLI, TypeScript & @playwright/test ready"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+
+
 def init_workspace(
     target_dir: Path,
     source_root: str,
@@ -595,6 +694,7 @@ def init_workspace(
     git_init: bool = False,
     write_ci: bool = False,
     write_env: bool = False,
+    install_playwright: bool = False,
     force: bool = False,
 ) -> Path:
     """Create `qa-workspace.json` (and optional `AGENTS.md` / `.git` repo / CI workflow / `.env.local`) inside target_dir."""
@@ -659,6 +759,11 @@ def init_workspace(
                 ", ".join(p.name for p in existing_workflows),
             )
 
+    if install_playwright:
+        ok_pw, msg_pw = install_playwright_local(target_dir)
+        if not ok_pw:
+            logger.warning("Playwright local bootstrap skipped/failed in %s: %s", target_dir, msg_pw)
+
     return cfg_path
 
 
@@ -699,7 +804,7 @@ def _print_workspace_summary(target_dir: Path, as_json: bool = False, compact: b
         else:
             cred_display = "missing (use --write-env)"
         print(f"Credentials (.env): {cred_display}")
-        pw_display = "ready" if env_status["has_playwright_local"] else "missing (run: npm init -y && npm i -D @playwright/test dotenv && npx playwright install chromium)"
+        pw_display = "ready" if env_status["has_playwright_local"] else "missing (run: npm init -y && npm i -D @playwright/test dotenv typescript @types/node && npx playwright install chromium)"
         print(f"Playwright Local  : {pw_display}")
         if not has_git:
             hook_display = "no .git repo"
@@ -833,6 +938,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--git-init", action="store_true", help="Initialize git repository and QA .gitignore in target directory")
     p_init.add_argument("--write-ci", action="store_true", help="Generate .github/workflows/playwright.yml if no GitHub Actions workflow exists")
     p_init.add_argument("--write-env", action="store_true", help="Generate .env.example and gitignored .env.local for Step 3 test credentials")
+    p_init.add_argument("--install-playwright", action="store_true", help="Bootstrap package.json, @playwright/test, dotenv, typescript, @types/node, tsconfig.json, and Chromium")
     p_init.add_argument("--force", action="store_true", help="Overwrite existing qa-workspace.json")
 
     p_show = sub.add_parser("show", help="Print effective resolved workspace configuration")
@@ -856,6 +962,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_hook = sub.add_parser("install-hook", help="Install `.git/hooks/pre-commit` Quality Gate + SEC-003 hook")
     p_hook.add_argument("--dir", default=".", help="Target QA workspace directory (default: current directory)")
     p_hook.add_argument("--force", action="store_true", help="Overwrite an existing pre-commit hook")
+
+    p_pw = sub.add_parser("install-playwright", help="Bootstrap local @playwright/test, dotenv, typescript, @types/node, tsconfig.json, and Chromium")
+    p_pw.add_argument("--dir", default=".", help="Target QA workspace directory (default: current directory)")
+    p_pw.add_argument("--skip-browser", action="store_true", help="Skip `npx playwright install chromium`")
     return parser
 
 
@@ -874,6 +984,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 git_init=args.git_init,
                 write_ci=args.write_ci,
                 write_env=args.write_env,
+                install_playwright=args.install_playwright,
                 force=args.force,
             )
         except FileExistsError as exc:
@@ -897,6 +1008,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"[ERROR] Unable to install pre-commit hook in {target_dir}.", file=sys.stderr)
             return 1
         print(f"[OK] Installed pre-commit hook: {target_dir / '.git' / 'hooks' / 'pre-commit'}")
+        return 0
+
+    if args.command == "install-playwright":
+        ok_pw, msg_pw = install_playwright_local(Path(args.dir), install_browser=not args.skip_browser)
+        if not ok_pw:
+            print(f"[ERROR] {msg_pw}", file=sys.stderr)
+            return 1
+        print(f"[OK] {msg_pw}")
         return 0
 
     _print_workspace_summary(Path(args.dir), as_json=args.json, compact=getattr(args, "compact", False))

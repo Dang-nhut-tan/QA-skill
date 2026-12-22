@@ -56,9 +56,11 @@ class CodeGraphPreflight:
             "index_freshness": False,
             "status": "NOT_READY",
             "read_only_fallback": False,
+            "git_sync": "skipped",
             "diagnostics": [],
             "checks": {}
         }
+        self._force_resync = False
 
     def _find_codegraph_cli(self) -> Optional[str]:
         # 1. System PATH
@@ -301,7 +303,11 @@ class CodeGraphPreflight:
                         except OSError as exc:
                             logger.warning("Unable to inspect source timestamp for %s: %s", Path(root) / f, exc)
 
-            is_outdated = (newest_src_mtime > (last_indexed_epoch + 15000)) if newest_src_mtime > 0 and last_indexed_epoch > 0 else False
+            is_outdated = getattr(self, "_force_resync", False) or (
+                (newest_src_mtime > (last_indexed_epoch + 15000))
+                if newest_src_mtime > 0 and last_indexed_epoch > 0
+                else False
+            )
 
             if not is_outdated:
                 self.results["index_freshness"] = True
@@ -337,7 +343,79 @@ class CodeGraphPreflight:
             self.results["index_freshness"] = False
             return False
 
-    def run_preflight(self, auto_init: bool = True, auto_sync: bool = True) -> Dict[str, Any]:
+    def sync_source_git_if_clean(self, auto_git_pull: bool = True) -> Dict[str, Any]:
+        """Fast-forward pull dual-root dev source_root when working tree is clean (fail-open)."""
+        if not auto_git_pull or not self._is_dual_root_source_repo():
+            self.results["git_sync"] = "local"
+            return {"status": "local"}
+        if not (self.repo_path / ".git").exists():
+            self.results["git_sync"] = "no_git"
+            return {"status": "no_git"}
+        git_bin = shutil.which("git")
+        if not git_bin:
+            self.results["git_sync"] = "no_git"
+            return {"status": "no_git"}
+
+        def _git(*git_args: str, timeout: int = 3) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                [git_bin, *git_args],
+                cwd=str(self.repo_path),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                stdin=subprocess.DEVNULL,
+                shell=False,
+            )
+
+        try:
+            rem_res = _git("remote", timeout=3)
+            if rem_res.returncode != 0 or not rem_res.stdout.strip():
+                self.results["git_sync"] = "no_remote"
+                return {"status": "no_remote"}
+
+            st_res = _git("status", "--porcelain", timeout=3)
+            if st_res.returncode != 0 or st_res.stdout.strip():
+                self.results["diagnostics"].append(
+                    "Dev source_root has uncommitted local changes; skipped git pull --ff-only."
+                )
+                self.results["git_sync"] = "dirty_skipped"
+                return {"status": "dirty_skipped"}
+
+            br_res = _git("rev-parse", "--abbrev-ref", "HEAD", timeout=3)
+            branch = br_res.stdout.strip() if br_res.returncode == 0 else ""
+            if not branch or branch == "HEAD":
+                self.results["git_sync"] = "detached_skipped"
+                return {"status": "detached_skipped"}
+
+            old_res = _git("rev-parse", "--short", "HEAD", timeout=3)
+            old_head = old_res.stdout.strip() if old_res.returncode == 0 else ""
+
+            pull_res = _git("pull", "--ff-only", "--quiet", timeout=6)
+            if pull_res.returncode == 0:
+                new_res = _git("rev-parse", "--short", "HEAD", timeout=3)
+                new_head = new_res.stdout.strip() if new_res.returncode == 0 else old_head
+                if old_head and new_head and old_head != new_head:
+                    self._force_resync = True
+                    status_str = f"pulled:{old_head}->{new_head}"
+                else:
+                    status_str = f"up_to_date:{new_head or 'ok'}"
+                self.results["git_sync"] = status_str
+                return {"status": status_str}
+
+            self.results["diagnostics"].append(
+                "git pull --ff-only skipped (offline or diverged); using local source_root."
+            )
+            self.results["git_sync"] = "pull_skipped"
+            return {"status": "pull_skipped"}
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.debug("Git pull skipped for %s: %s", self.repo_path, exc)
+            self.results["diagnostics"].append(
+                "git pull --ff-only skipped (offline or diverged); using local source_root."
+            )
+            self.results["git_sync"] = "pull_skipped"
+            return {"status": "pull_skipped"}
+
+    def run_preflight(self, auto_init: bool = True, auto_sync: bool = True, auto_git_pull: bool = True) -> Dict[str, Any]:
         c1 = self.check_cli()
         self.results["checks"]["cli"] = c1
         if not c1:
@@ -347,6 +425,8 @@ class CodeGraphPreflight:
         self.results["checks"]["repo"] = c2
         if not c2:
             return self._finalize()
+
+        self.results["checks"]["git_sync"] = self.sync_source_git_if_clean(auto_git_pull=auto_git_pull)
 
         c3 = self.check_and_recover_initialization(auto_init=auto_init)
         self.results["checks"]["db_initialized"] = c3
@@ -383,6 +463,16 @@ class CodeGraphPreflight:
         else:
             self.results["status"] = "BLOCKED"
         return self.results
+
+    def format_compact_report(self) -> str:
+        r = self.results
+        lines = [
+            f"[PREFLIGHT] status={r['status']} nodes={r.get('node_count', 0)} "
+            f"git={r.get('git_sync', 'local')} repo={self.repo_path}"
+        ]
+        if r["status"] != "READY" and r.get("diagnostics"):
+            lines.append("Diagnostics: " + " | ".join(str(d) for d in r["diagnostics"][:3]))
+        return "\n".join(lines)
 
     def format_report(self) -> str:
         r = self.results
@@ -422,19 +512,26 @@ if __name__ == "__main__":
     parser.add_argument("repo", nargs="?", default=None, help="Target repository path (default: qa-workspace.json source_root or current directory)")
     parser.add_argument("--no-init", action="store_true", help="Do not auto-initialize if database is missing")
     parser.add_argument("--no-sync", action="store_true", help="Do not auto-sync if database is outdated")
+    parser.add_argument("--no-git-pull", action="store_true", help="Skip automatic git pull --ff-only on clean dual-root source_root")
     parser.add_argument("--json", action="store_true", help="Output raw JSON result")
-    parser.add_argument("--compact", "-c", action="store_true", help="Minify JSON output when --json is set")
+    parser.add_argument("--compact", "-c", action="store_true", help="Emit concise 1-line summary (or minified JSON with --json)")
 
     args = parser.parse_args()
     target_repo = resolve_source_root(args.repo)
     pf = CodeGraphPreflight(target_repo)
-    res = pf.run_preflight(auto_init=not args.no_init, auto_sync=not args.no_sync)
+    res = pf.run_preflight(
+        auto_init=not args.no_init,
+        auto_sync=not args.no_sync,
+        auto_git_pull=not args.no_git_pull,
+    )
 
     if args.json:
         if args.compact:
             print(json.dumps(res, separators=(",", ":"), ensure_ascii=False))
         else:
             print(json.dumps(res, indent=2, ensure_ascii=False))
+    elif args.compact:
+        print(pf.format_compact_report())
     else:
         print(pf.format_report())
     sys.exit(0 if res["status"] in ("READY", "FALLBACK_AST_ONLY") else 1)

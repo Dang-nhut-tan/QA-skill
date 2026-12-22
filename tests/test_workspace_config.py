@@ -740,3 +740,50 @@ def test_pre_commit_hook_auto_install_and_cli(tmp_path):
     assert json.loads(res_show_ok.stdout)["has_pre_commit_hook"] is True
 
 
+def test_install_playwright_local_and_cli_flags(tmp_path, monkeypatch):
+    import shutil
+    from scripts.workspace_config import install_playwright_local, main as ws_main
+
+    dev_repo = tmp_path / "dev-pw"
+    qa_repo = tmp_path / "qa-pw"
+    dev_repo.mkdir()
+    qa_repo.mkdir()
+
+    calls = []
+
+    def fake_which(cmd):
+        if cmd in ("npm", "npx"):
+            return f"/usr/bin/{cmd}"
+        return None
+
+    def fake_run(cmd, cwd=None, capture_output=True, text=True, timeout=None):
+        calls.append(list(cmd))
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(shutil, "which", fake_which)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert ws_main(["init", "--source", str(dev_repo), "--dir", str(qa_repo), "--install-playwright"]) == 0
+    assert any("init" in c and "-y" in c for c in calls)
+    assert any("@playwright/test" in c and "dotenv" in c and "typescript" in c and "@types/node" in c for c in calls)
+    assert any("chromium" in c for c in calls)
+
+    tsconfig_path = qa_repo / "tsconfig.json"
+    assert tsconfig_path.is_file()
+    tsconfig_data = json.loads(tsconfig_path.read_text(encoding="utf-8"))
+    opts = tsconfig_data["compilerOptions"]
+    assert opts["target"] == "ES2022"
+    assert opts["module"] == "CommonJS"
+    assert opts["esModuleInterop"] is True
+    assert opts["strict"] is True
+    assert opts["skipLibCheck"] is True
+    assert opts["noEmit"] is True
+    assert opts["types"] == ["node"]
+    assert "moduleResolution" not in opts
+
+    calls.clear()
+    ok, _ = install_playwright_local(qa_repo, install_browser=False)
+    assert ok is True
+    assert not any("chromium" in c for c in calls)
+
+

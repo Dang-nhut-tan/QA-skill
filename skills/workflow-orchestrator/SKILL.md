@@ -6,7 +6,7 @@ description: Coordinates the QA lifecycle, adaptive modes, safety/human gates, a
 # Skill: QA Workflow Orchestrator
 
 ## 1. Purpose & Inputs
-* **Purpose:** Central lifecycle governor coordinating the 14 canonical skills, `.qa-state*.json` checkpoints, safety/human gates, and session resumption.
+* **Purpose:** Central lifecycle governor coordinating the 11 canonical skills, `.qa-state*.json` checkpoints, safety/human gates, and session resumption.
 * **Inputs:** Module name, requirements/codebase context, mode (`quick`, `standard`, `critical`), and `.qa-state*.json`.
 
 ## 2. Adaptive Execution Modes
@@ -60,9 +60,13 @@ stateDiagram-v2
 * **Production Safety Gate:** Auto-mutate ONLY `local` (`localhost`/`127.0.0.1`), `test` (`*.test`/`dev.*`/`sandbox.*`), or `staging` (`staging.*`/`uat.*`). HALT on Production/unverified targets. Prefix data `[QA-TEST]`/`qa_<ts>_<uuid>`, run teardown, redact tokens (`***REDACTED***`), cap concurrency ≤ 5.
 * **Controlled Discovery & Zero-Bypass Step 3:** Traverse bounded by `max_depth`/`max_nodes`/timeout; transition to `DISCOVERY_INCOMPLETE` if truncated. Never skip Step 3 in `standard`/`critical` modes.
 * **Industry Benchmark Triaging (Advisory vs. Defect) & Guard Recording:** External benchmark deltas default to Advisory (`Improvement Opportunity`, `BA Clarification Request`, `Residual Architectural Risk`). **Defect Promotion Rule:** promote to `GAP-xxx` only on business rule, written spec, internal logic contradiction, or live runtime failure. Verified safe defenses roll back from `GAP-xxx` into `## 2. Verified Security Guards (GUARD-xxx, PASS)` in `<module>-gaps.md`.
-* **Quality Gate:** Run `qa-agent quality-gate <files>` (18 rules: `PW-001..006`, `SEC-001..002`, `PY-001..003`, `ARCH-001..002`, `QA-001..005`; `0 BLOCK`; ref `qa-agent path references/quality-gate-rules.md`).
+* **Quality Gate:** Run `qa-agent quality-gate --compact <files>` (`PW-001..007`, `SEC-001..003`, `PY-001..003`, `ARCH-001..002`, `QA-001..006`; `0 BLOCK`; ref `qa-agent path references/quality-gate-rules.md`).
 
-## 5. Checkpoint Resumption & Completion
+## 5. Checkpoint Resumption, Continuous Learning & Completion
 1. Run `qa-agent state validate` to inspect the 7-line Atomic Resumption Card (`VALID`, `MODULE`, `MODE`, `STATE`, `NEXT_SKILL`, `NEXT_ACTION`, `BLOCKER`).
 2. If `VALID: yes`, load `NEXT_SKILL`; if `VALID: no` (exit 1), resolve `BLOCKER` first.
-3. **Completed when:** State reaches `COMPLETED` with verified artifacts recorded on disk.
+3. **Continuous Learning (`/learn` / Recurring Fixes):** When the same root-cause failure occurs ≥ 2 times, an auth/mocking quirk is resolved, a notable Step 7 fix completes, or `/learn` is requested:
+   * Propose: `qa-agent learn propose "<Title>" "<Recurring Error>" "<Root Cause>" "<Optimal Fix>" "<target_skill>"` (creates `LRN-xxx` in `PENDING_APPROVAL`).
+   * Ask user for `Approve / Reject / Edit` (never approve silently), then run `qa-agent learn approve <PROPOSAL_ID>` or `qa-agent learn reject <PROPOSAL_ID>`.
+   * Query at runtime via `qa-agent learn query --skill <target_skill> --module <module_name>` (persists to `references/project-learnings.json` or workspace-local `.qa-learnings.json`; never mutates static `SKILL.md`).
+4. **Completed when:** State reaches `COMPLETED` with verified artifacts recorded on disk.

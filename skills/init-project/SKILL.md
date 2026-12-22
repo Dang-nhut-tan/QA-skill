@@ -32,9 +32,9 @@ description: Bootstraps a separated dual-root QA repo (--source, --dir, git init
 Run via the global `qa-agent` CLI:
 
 ```powershell
-qa-agent workspace init --source "<dev_repo>" --dir "<qa_repo>" --write-agents-md --git-init --no-comments --write-ci --write-env
+qa-agent workspace init --source "<dev_repo>" --dir "<qa_repo>" --write-agents-md --git-init --no-comments --write-ci --write-env --install-playwright
 ```
-*(Omit `--no-comments` if Playwright comments remain allowed. Omit `--write-ci` if no CI workflow is wanted or one already exists. Omit `--write-env` if credential setup was skipped. Add `--force` only when the user explicitly agrees to overwrite existing files.)*
+*(Note: `--install-playwright` automatically installs `@playwright/test`, `dotenv`, `typescript`, `@types/node` and generates `tsconfig.json` with `"types": ["node"]` in `<qa_repo>` if missing. Omit `--no-comments` if Playwright comments remain allowed. Omit `--write-ci` if no CI workflow is wanted or one already exists. Omit `--write-env` if credential setup was skipped. Add `--force` only when the user explicitly agrees to overwrite existing files.)*
 
 * **Post-Init Credential Handling (when `--write-env` was selected):**
   * **Option 1 (`(Recommended)` private entry):** Provide a clickable `file:///` link to `<qa_repo>/.env.local` and instruct the user to run `qa-agent workspace set-env --dir "<qa_repo>"` (hidden password prompt) or edit `.env.local` directly before Step 3 (`playwright-investigation`) so Playwright can log in and capture annotated screenshots.
@@ -50,5 +50,5 @@ qa-agent workspace init --source "<dev_repo>" --dir "<qa_repo>" --write-agents-m
 * `.codegraph/` may **only** be indexed inside `<dev_repo>` and is automatically hidden via `<dev_repo>/.git/info/exclude` (never modifying the Dev `.gitignore`).
 * After the command prints `Dual-Root Active: True`:
   1. Open `<qa_repo>` in Google Antigravity to begin QA execution (`standard` / `quick` / `critical`).
-  2. If `Playwright Local : missing` is printed, remind the user of the 1-line setup (`npm init -y && npm i -D @playwright/test dotenv && npx playwright install chromium`) so Step 3 screenshots can run immediately.
+  2. If `Playwright Local : missing` is printed, run `qa-agent workspace install-playwright --dir "<qa_repo>"` (or `npm init -y && npm i -D @playwright/test dotenv typescript @types/node && npx playwright install chromium`) so Step 3 screenshots and TypeScript types (`process.env`) work immediately.
   3. Attach a QA GitHub remote if needed: `git remote add origin <qa-github-url>` inside `<qa_repo>`.

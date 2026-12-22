@@ -106,11 +106,11 @@ STATE_TO_SKILL_MAP: Dict[str, Dict[str, str]] = {
         "action": "design risk-based test cases",
     },
     "TESTCASE_REVIEW": {
-        "skill": "testcase-review-export",
+        "skill": "testcase-design",
         "action": "audit test cases and export Excel workbook",
     },
     "WAITING_FOR_APPROVED_TESTCASES": {
-        "skill": "automation-readiness",
+        "skill": "automation-implementation",
         "action": "await human approval on testcase workbook",
     },
     "AUTOMATION_IMPLEMENTATION": {
@@ -122,7 +122,7 @@ STATE_TO_SKILL_MAP: Dict[str, Dict[str, str]] = {
         "action": "execute automated test suite and debug",
     },
     "COMPLETED": {
-        "skill": "continuous-learning",
+        "skill": "workflow-orchestrator",
         "action": "review execution and extract lessons learned",
     },
     "BLOCKED": {
@@ -491,6 +491,36 @@ def _resolve_state_file(workspace_root: Path, module_name: Optional[str] = None)
             
     return default_file
 
+def _detect_env_base_url(workspace_root: Path) -> Optional[str]:
+    """Read non-secret STAGING_URL or BASE_URL from .env.local / .env without touching credentials."""
+    for env_name in (".env.local", ".env"):
+        env_path = workspace_root / env_name
+        if not env_path.is_file():
+            continue
+        try:
+            lines = env_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError as exc:
+            logger.debug("Unable to read %s for base URL auto-detection: %s", env_path, exc)
+            continue
+        found: Dict[str, str] = {}
+        for raw in lines:
+            stripped = raw.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                continue
+            key, _, val = stripped.partition("=")
+            key_clean = key.strip().upper()
+            if key_clean not in ("STAGING_URL", "BASE_URL"):
+                continue
+            val_clean = val.strip().strip('"').strip("'")
+            if val_clean and not val_clean.startswith("<"):
+                found[key_clean] = val_clean
+        if found.get("STAGING_URL"):
+            return found["STAGING_URL"]
+        if found.get("BASE_URL"):
+            return found["BASE_URL"]
+    return None
+
+
 def _dedup_list(items: List[Any]) -> List[Any]:
     """
     Deduplicates a list while preserving original input order.
@@ -619,7 +649,10 @@ class WorkflowStateManager:
                 if h:
                     doc_hashes[str(p)] = h
 
-        target_url = base_url or repo_info.get("base_url") or repo_info.get("staging_url")
+        detected_url = _detect_env_base_url(self.workspace_root)
+        target_url = base_url or repo_info.get("base_url") or repo_info.get("staging_url") or detected_url
+        if target_url and not repo_info.get("base_url"):
+            repo_info = {**repo_info, "base_url": target_url}
         env_info = classify_environment(target_url, allowlist=allowlist)
 
         state = {
@@ -665,20 +698,23 @@ class WorkflowStateManager:
         self.save(state)
         return state
 
-    def register_guard(self, guard_id: str, title: str, spec_path: str) -> Dict[str, Any]:
-        """Registers a verified security guard script to protect against regression."""
+    def register_guard(self, guard_id: str, title: str, spec_path: str = "", evidence: str = "") -> Dict[str, Any]:
+        """Registers a verified security guard with spec_path or evidence proof."""
         state = self.load()
         if not state:
             raise RuntimeError(f"Cannot register guard: {STATE_FILE_NAME} does not exist.")
         guards = state.setdefault("guards", [])
         existing = [g for g in guards if g.get("id") == guard_id]
         if not existing:
-            guards.append({
+            entry: Dict[str, Any] = {
                 "id": guard_id,
                 "title": title,
                 "spec_path": spec_path,
-                "verified_at": self._now()
-            })
+                "verified_at": self._now(),
+            }
+            if evidence:
+                entry["evidence"] = evidence
+            guards.append(entry)
         self.save(state)
         return state
 
@@ -1171,10 +1207,15 @@ if __name__ == "__main__":
 
     elif cmd == "register-guard":
         if len(clean_args) < 4:
-            print("Usage: python state_manager.py register-guard <guard_id> <title> <spec_path> [--module <mod>]")
+            print("Usage: python state_manager.py register-guard <guard_id> <title> <spec_or_report_path> [--evidence <proof>] [--module <mod>]")
             sys.exit(1)
+        evidence_arg = ""
+        for i, a in enumerate(clean_args):
+            if a == "--evidence" and i + 1 < len(clean_args):
+                evidence_arg = clean_args[i + 1]
+                break
         try:
-            mgr.register_guard(clean_args[1], clean_args[2], clean_args[3])
+            mgr.register_guard(clean_args[1], clean_args[2], clean_args[3], evidence=evidence_arg)
             print(f"[OK] Guard '{clean_args[1]}' registered: {clean_args[3]}")
         except Exception as exc:
             print(f"[ERROR] Failed to register guard: {exc}")

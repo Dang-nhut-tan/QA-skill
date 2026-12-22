@@ -26,6 +26,7 @@ SUBCOMMANDS: Dict[str, str] = {
     "discover": "codegraph_discovery.py",
     "preflight": "codegraph_preflight.py",
     "quick-audit": "quick_audit.py",
+    "scan-bugs": "bug_scanner.py",
     "learn": "learn_manager.py",
     "benchmark": "token_benchmark.py",
     "eval": "eval_runner.py",
