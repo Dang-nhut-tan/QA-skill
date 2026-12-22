@@ -239,7 +239,8 @@ if __name__ == "__main__":
         except (OSError, ValueError, RuntimeError, PermissionError) as exc:
             print(f"[ERROR] Gate 2 approval/transition failed: {exc}", file=sys.stderr)
             sys.exit(1)
-        print("[GATE-2 OK] Approved SHA-256 & transitioned -> AUTOMATION_IMPLEMENTATION")
+        gate2_stream = sys.stdout if (args.output or args.summary) else sys.stderr
+        print("[GATE-2 OK] Approved SHA-256 & transitioned -> AUTOMATION_IMPLEMENTATION", file=gate2_stream)
 
     # 1. If ready-only combined with output file requested: write clean ready payload to disk
     if args.ready_only and args.output:

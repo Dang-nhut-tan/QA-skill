@@ -295,12 +295,32 @@ def _resolve_hook_workspace_config(target_path: str, payload: Dict[str, Any]) ->
 
 
 def _extract_tool_content(args: Dict[str, Any]) -> str:
-    direct = str(args.get("Content") or args.get("Replacement") or args.get("CodeContent") or "")
+    direct = str(
+        args.get("Content")
+        or args.get("Replacement")
+        or args.get("ReplacementContent")
+        or args.get("CodeContent")
+        or ""
+    )
     if direct.strip():
         return direct
     edits = args.get("Edits")
     if isinstance(edits, list):
-        parts = [str(item.get("Replacement") or "") for item in edits if isinstance(item, dict)]
+        parts = [
+            str(item.get("Replacement") or item.get("ReplacementContent") or "")
+            for item in edits
+            if isinstance(item, dict)
+        ]
+        joined = "\n".join(p for p in parts if p)
+        if joined:
+            return joined
+    chunks = args.get("ReplacementChunks")
+    if isinstance(chunks, list):
+        parts = [
+            str(item.get("ReplacementContent") or item.get("Replacement") or "")
+            for item in chunks
+            if isinstance(item, dict)
+        ]
         return "\n".join(p for p in parts if p)
     return ""
 
@@ -440,10 +460,49 @@ _MAX_MCP_SNAPSHOTS_PER_TURN = 8
 _CMD_INTERACTIVE_PW_RE = re.compile(r"\bplaywright\b[^\n;|&]*(?:\s(?:--headed|--debug|--ui)\b|\bcodegen\b)", re.IGNORECASE)
 _CMD_NO_VERIFY_RE = re.compile(r"\bgit\s+commit\b[^\n;|&]*(?:\s--no-verify\b|\s-(?:a?n|na)\b)", re.IGNORECASE)
 _CMD_PW_WORKERS_RE = re.compile(r"\bplaywright\s+test\b[^\n;|&]*--workers(?:=|\s+)(\d+)", re.IGNORECASE)
-_CMD_DESTRUCTIVE_WRITE_RE = re.compile(
-    r"(?:\b(?:rm|del|erase|rmdir|Remove-Item|Set-Content|Add-Content|Out-File|New-Item|mv|Move-Item|cp|Copy-Item)\b|(?:^|[\s;|&])1?>>?\s*(?!&)\S)",
+_CMD_DESTRUCTIVE_MUTATE_RE = re.compile(
+    r"(?:\b(?:rm|del|erase|rmdir|Remove-Item|Set-Content|Add-Content|Out-File|New-Item|mv|Move-Item)\b|(?:^|[\s;|&])1?>>?\s*(?!&)\S)",
     re.IGNORECASE,
 )
+_CMD_COPY_RE = re.compile(r"\b(?:cp|Copy-Item)\b", re.IGNORECASE)
+_COPY_TOKEN_RE = re.compile(r'"[^"]*"|\'[^\']*\'|\S+')
+
+
+def _copy_targets_source_root(cmd_line: str, src_norm: str) -> bool:
+    """Return True only when cp/Copy-Item writes into src_norm as its destination."""
+    src_norm = src_norm.rstrip("/")
+    for seg in re.split(r"[;\n|&]+", cmd_line):
+        if not _CMD_COPY_RE.search(seg):
+            continue
+        tokens = _COPY_TOKEN_RE.findall(seg)
+        cmd_idx = next((i for i, tok in enumerate(tokens) if _CMD_COPY_RE.fullmatch(tok)), -1)
+        if cmd_idx == -1:
+            continue
+        args = tokens[cmd_idx + 1 :]
+        has_explicit_dest = False
+        positionals: List[str] = []
+        i = 0
+        while i < len(args):
+            tok = args[i]
+            tok_low = tok.strip("\"'").lower()
+            if tok_low in ("-destination", "-t", "--target-directory") and i + 1 < len(args):
+                has_explicit_dest = True
+                dest_norm = args[i + 1].strip("\"'").replace("\\", "/").lower()
+                if src_norm in dest_norm:
+                    return True
+                i += 2
+                continue
+            if tok_low in ("-path", "-literalpath", "-filter", "-include", "-exclude") and i + 1 < len(args):
+                i += 2
+                continue
+            if tok_low.startswith("-"):
+                i += 1
+                continue
+            positionals.append(tok.strip("\"'").replace("\\", "/").lower())
+            i += 1
+        if not has_explicit_dest and len(positionals) >= 2 and src_norm in positionals[-1]:
+            return True
+    return False
 _ENV_SAFE_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"})
 _PROTECTED_ENV_TOKEN_RE = re.compile(
     r"""(?:^|[\s"'`(=<>\\/;,])(\.env(?:\.(?!(?:example|sample|template)(?=$|[\s"'`),;|&]))[a-z0-9._-]+)?)(?=$|[\s"'`),;|&])""",
@@ -550,7 +609,7 @@ def handle_pre_tool_guard(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {"decision": "allow"}
 
     tool_name = str(tool_call.get("name") or "").strip().lower()
-    is_full_write = tool_name == "write_file"
+    is_full_write = tool_name in ("write_file", "write_to_file")
     target_path = str(args.get("Path") or args.get("path") or args.get("TargetFile") or "")
     ws_cfg, resolved_target_p = _resolve_hook_workspace_config(target_path, payload)
 
@@ -680,10 +739,12 @@ def handle_pre_command_guard(payload: Dict[str, Any]) -> Dict[str, Any]:
     if ws_cfg.get("is_dual_root"):
         src_root = Path(ws_cfg["source_root"]).resolve()
         qa_root = Path(ws_cfg["qa_root"]).resolve()
-        if src_root != qa_root and _CMD_DESTRUCTIVE_WRITE_RE.search(cmd_line):
+        if src_root != qa_root:
             cmd_norm = cmd_line.replace("\\", "/").lower()
             src_norm = src_root.as_posix().lower()
-            if src_norm in cmd_norm:
+            is_destructive = bool(_CMD_DESTRUCTIVE_MUTATE_RE.search(cmd_line) and src_norm in cmd_norm)
+            is_copy_into_src = bool(_CMD_COPY_RE.search(cmd_line) and _copy_targets_source_root(cmd_line, src_norm))
+            if is_destructive or is_copy_into_src:
                 return {
                     "decision": "deny",
                     "reason": (

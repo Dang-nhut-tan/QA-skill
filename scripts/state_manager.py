@@ -1206,17 +1206,24 @@ if __name__ == "__main__":
         print(f"[OK] Artifact '{art_key}' set to: {art_path}")
 
     elif cmd == "register-guard":
-        if len(clean_args) < 4:
-            print("Usage: python state_manager.py register-guard <guard_id> <title> <spec_or_report_path> [--evidence <proof>] [--module <mod>]")
-            sys.exit(1)
+        pos_args = []
         evidence_arg = ""
-        for i, a in enumerate(clean_args):
-            if a == "--evidence" and i + 1 < len(clean_args):
+        i = 1
+        while i < len(clean_args):
+            if clean_args[i] == "--evidence" and i + 1 < len(clean_args):
                 evidence_arg = clean_args[i + 1]
-                break
+                i += 2
+            else:
+                pos_args.append(clean_args[i])
+                i += 1
+        if len(pos_args) < 2 or (len(pos_args) < 3 and not evidence_arg):
+            print("Usage: python state_manager.py register-guard <guard_id> <title> [spec_or_report_path] [--evidence <proof>] [--module <mod>]")
+            sys.exit(1)
+        spec_arg = pos_args[2] if len(pos_args) >= 3 else ""
         try:
-            mgr.register_guard(clean_args[1], clean_args[2], clean_args[3], evidence=evidence_arg)
-            print(f"[OK] Guard '{clean_args[1]}' registered: {clean_args[3]}")
+            mgr.register_guard(pos_args[0], pos_args[1], spec_arg, evidence=evidence_arg)
+            target_label = spec_arg or f"evidence={evidence_arg}"
+            print(f"[OK] Guard '{pos_args[0]}' registered: {target_label}")
         except Exception as exc:
             print(f"[ERROR] Failed to register guard: {exc}")
             sys.exit(1)

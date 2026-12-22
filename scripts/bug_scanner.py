@@ -201,7 +201,12 @@ def scan_source_text(source: str, file_label: str) -> List[Dict[str, Any]]:
 
     # BUG-PAT-03: IDOR & cross-endpoint scope asymmetry within same file
     if _SCOPE_FILTER_RE.search(cleaned_text):
-        _fn_boundary_re = re.compile(r"\b(?:export\s+|async\s+)?function\b|\bfindMany\b|\bfindAll\b")
+        _fn_boundary_re = re.compile(
+            r"\b(?:export\s+|async\s+)?function\b"
+            r"|^\s*(?:(?:public|private|protected|static|async)\s+)*(?!if\b|for\b|while\b|switch\b|catch\b)[A-Za-z_$]\w*\s*\([^)]*\)\s*(?::\s*[^{=;]+)?\{"
+            r"|=>\s*\{"
+            r"|\bfindMany\b|\bfindAll\b"
+        )
         for m in _UNSCOPED_SINGLE_ID_RE.finditer(cleaned_text):
             ln = _line_for_offset(cleaned_text, m.start())
             win_start = max(0, ln - 10)
@@ -258,8 +263,10 @@ def scan_source_text(source: str, file_label: str) -> List[Dict[str, Any]]:
         ln = _line_for_offset(cleaned_text, m.start())
         after_lines = cleaned_lines[ln : min(len(cleaned_lines), ln + 20)]
         after_block = "\n".join(after_lines)
-        try_pos = after_block.find("try")
-        finally_pos = after_block.find("finally")
+        m_try = re.search(r"\btry\b", after_block)
+        m_fin = re.search(r"\bfinally\b", after_block)
+        try_pos = m_try.start() if m_try else -1
+        finally_pos = m_fin.start() if m_fin else -1
         cutoff = len(after_block)
         for pos in (try_pos, finally_pos):
             if pos != -1 and pos < cutoff:
@@ -286,7 +293,12 @@ def scan_source_text(source: str, file_label: str) -> List[Dict[str, Any]]:
 
     # BUG-PAT-06b: Raw CSV join(',') without quote/formula escaping
     if re.search(r"\b(?:csv|exportcsv|export_csv)\b", cleaned_text, re.IGNORECASE):
-        has_formula_guard = bool(re.search(r"[=+\-@]", cleaned_text) and "replace(" in cleaned_text)
+        has_formula_guard = bool(
+            re.search(
+                r"""(?:/\^?\[[^\]]*(?:=[+\-@]|[+\-@]=)[^\]]*\]|startsWith\s*\(\s*['"][=+\-@]['"]|['"][=+\-@]['"]\s*,\s*['"][=+\-@]['"])""",
+                cleaned_text,
+            )
+        )
         if not has_formula_guard:
             for m in _CSV_JOIN_RE.finditer(cleaned_text):
                 ln = _line_for_offset(cleaned_text, m.start())

@@ -604,7 +604,9 @@ def _run_verify_all_checks(
     if module_context_arg:
         cand = Path(module_context_arg)
         if not cand.is_file():
-            return f"module-context file not found: {cand}"
+            err_msg = f"module-context file not found: {cand}"
+            print(f"[ERROR] {err_msg}", file=sys.stderr)
+            return err_msg
         ctx_path = cand
     else:
         sibling = out_file.parent / "module-context.md"
@@ -763,9 +765,19 @@ if __name__ == "__main__":
                             note="Delivered verified 3-sheet Excel workbook; awaiting Human Gate 2 approval",
                         )
                     final_state = mgr.get_field("current_state")
+                    if final_state != "WAITING_FOR_APPROVED_TESTCASES":
+                        print(
+                            f"[WARN] --halt-gate2: state is '{final_state}' (expected TESTCASE_GENERATION or TESTCASE_REVIEW); state not transitioned.",
+                            file=sys.stderr,
+                        )
                 except (OSError, ValueError, RuntimeError, PermissionError) as exc:
                     print(f"[ERROR] Gate 2 transition failed: {exc}", file=sys.stderr)
                     sys.exit(1)
+            else:
+                print(
+                    f"[WARN] --halt-gate2: no .qa-state*.json found for module '{mod_name}'; state not transitioned.",
+                    file=sys.stderr,
+                )
 
         if is_compact:
             tc_count = len(payload.get("testcases", []))

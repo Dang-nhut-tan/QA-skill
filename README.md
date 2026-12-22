@@ -5,7 +5,7 @@
 ![Platform: Google Antigravity Only](https://img.shields.io/badge/Platform-Google_Antigravity_Only-4285F4?style=for-the-badge&logo=google&logoColor=white)
 ![Version: v1.2.0](https://img.shields.io/badge/Version-v1.2.0-0EA5E9?style=for-the-badge)
 ![Skills: 11 Skills](https://img.shields.io/badge/Skills-11_Skills-2563EB?style=for-the-badge)
-![Test Suite: 257 Passed](https://img.shields.io/badge/Test_Suite-257_PASSED-16A34A?style=for-the-badge)
+![Test Suite: 285+ Passed](https://img.shields.io/badge/Test_Suite-285%2B_PASSED-16A34A?style=for-the-badge)
 ![Architecture: 9/9 Validated](https://img.shields.io/badge/Architecture-9%2F9_VALIDATED-0D9488?style=for-the-badge)
 
 **Trợ lý AI kiểm thử phần mềm chạy trực tiếp trên Google Antigravity.**  

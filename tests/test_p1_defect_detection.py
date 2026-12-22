@@ -321,6 +321,61 @@ def test_scan_bugs_detects_bug_pat_01_to_07_and_qa003_evidence_guard(tmp_path):
     clean_rep = scan_targets([clean_file], base_root=tmp_path)
     assert clean_rep["total_hotspots"] == 0
 
+    # Isolated regressions for PR #7 findings:
+    # BUG-PAT-06a alone (ASCII slug without .normalize('NFD'))
+    slug_hits = scan_source_text(
+        "const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-');\n",
+        "src/utils/slug.ts",
+    )
+    assert any(h["pattern_id"] == "BUG-PAT-06" and "Slug regex" in h["message"] for h in slug_hits)
+
+    # BUG-PAT-06b alone even when an unrelated '=' and '.replace(' exist in the file
+    csv_hits = scan_source_text(
+        "export function exportCsv(rows: any[]) {\n"
+        "  const clean = (s: string) => s.replace(/\\n/g, ' ');\n"
+        "  return rows.map(r => [clean(r.name), r.note].join(','));\n"
+        "}\n",
+        "src/utils/csv.ts",
+    )
+    assert any(h["pattern_id"] == "BUG-PAT-06" and "CSV join" in h["message"] for h in csv_hits)
+
+    # Clean formula-guarded CSV must NOT trigger BUG-PAT-06b
+    safe_csv_hits = scan_source_text(
+        "export function exportCsv(rows: any[]) {\n"
+        "  const safe = (v: string) => /^[=+\\-@]/.test(v) ? `'${v}` : v;\n"
+        "  return rows.map(r => [safe(r.name), safe(r.note)].join(','));\n"
+        "}\n",
+        "src/utils/csv.ts",
+    )
+    assert not any(h["pattern_id"] == "BUG-PAT-06" and "CSV join" in h["message"] for h in safe_csv_hits)
+
+    # BUG-PAT-05 word boundary: 'country' must NOT act as 'try'
+    loading_hits = scan_source_text(
+        "async function submit(form: any) {\n"
+        "  setIsSubmitting(true);\n"
+        "  const country = form.country;\n"
+        "  if (!country) return;\n"
+        "}\n",
+        "src/components/Form.tsx",
+    )
+    assert any(h["pattern_id"] == "BUG-PAT-05" for h in loading_hits)
+
+    # BUG-PAT-03 Prettier multi-line method boundary: list scope must not leak into getOne
+    idor_hits = scan_source_text(
+        "class OrderService {\n"
+        "  async list(userId: string) {\n"
+        "    return prisma.order.findMany({\n"
+        "      where: { ownerId: userId },\n"
+        "    });\n"
+        "  }\n"
+        "  async getOne(id: string) {\n"
+        "    return prisma.order.findUnique({ where: { id } });\n"
+        "  }\n"
+        "}\n",
+        "src/services/order.service.ts",
+    )
+    assert any(h["pattern_id"] == "BUG-PAT-03" for h in idor_hits)
+
     cli_res = subprocess.run(
         [sys.executable, "-B", "-m", "scripts.cli", "scan-bugs", str(clean_file), "--compact"],
         cwd=str(PROJECT_ROOT),

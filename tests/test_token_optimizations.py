@@ -509,6 +509,48 @@ def test_export_verify_all_halt_gate2_and_read_approved_transition(tmp_path):
     assert mgr.get_field("current_state") == "AUTOMATION_IMPLEMENTATION"
     assert "[GATE-2 OK]" in ok_ready.stdout
 
+    # 5. Missing --module-context must print [ERROR] to stderr and exit 1
+    missing_ctx = _run_ws_cli(
+        "export-testcases", str(good_payload), str(out_xlsx),
+        "--verify-all", "--module-context", str(rep_dir / "nonexistent.md"), "--compact",
+        cwd=ws,
+    )
+    assert missing_ctx.returncode == 1
+    assert "[ERROR]" in missing_ctx.stderr
+    assert "nonexistent.md" in missing_ctx.stderr
+
+    # 6. read-approved --approve-and-transition without -o keeps stdout valid JSON
+    mgr_json = WorkflowStateManager(str(ws), module_name="BillingJson")
+    mgr_json.init_state("BillingJson", {"root": str(ws)}, execution_mode="standard")
+    mgr_json.transition("CONTEXT_DISCOVERY", "Step 1")
+    mgr_json.transition("GAP_ANALYSIS", "Step 2")
+    mgr_json.transition("RUNTIME_INVESTIGATION", "Step 3")
+    mgr_json.transition("TESTCASE_GENERATION", "Step 4")
+    mgr_json.transition("TESTCASE_REVIEW", "Step 5")
+    mgr_json.transition("WAITING_FOR_APPROVED_TESTCASES", "Gate 2")
+    json_stream = _run_ws_cli(
+        "read-approved", str(out_xlsx), "--ready-only", "--json", "--compact",
+        "--approve-and-transition", "--module", "BillingJson",
+        "--approval-token", "human-ok-456",
+        cwd=ws,
+    )
+    assert json_stream.returncode == 0, json_stream.stderr
+    assert "[GATE-2 OK]" in json_stream.stderr
+    parsed_stream = json.loads(json_stream.stdout)
+    assert parsed_stream["total_ready"] >= 1
+
+    # 7. register-guard accepts --evidence without a positional spec_path
+    reg_proc = _run_ws_cli(
+        "state", "register-guard", "GUARD-99", "JWT required",
+        "--evidence", "HTTP 401", "--module", "Billing",
+        cwd=ws,
+    )
+    assert reg_proc.returncode == 0, reg_proc.stdout + reg_proc.stderr
+    saved_guards = mgr.get_field("guards") or []
+    g99 = next(g for g in saved_guards if g.get("id") == "GUARD-99")
+    assert g99["spec_path"] == ""
+    assert g99["evidence"] == "HTTP 401"
+
 
 def test_preflight_decision_3c_git_pull_clean_vs_dirty(tmp_path):
     """Decision 3C: preflight auto fast-forward pulls clean dual-root source_root and skips dirty tree."""

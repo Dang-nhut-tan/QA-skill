@@ -107,8 +107,20 @@ def test_hooks_json_structure():
     data = json.loads(hooks_path.read_text(encoding="utf-8"))
     assert "SessionStart" in data["qa-session-resumption"]
     pre_groups = data["qa-test-quality-guard"]["PreToolUse"]
-    assert any(g.get("matcher") == "write_file|edit_file" for g in pre_groups)
-    assert any(g.get("matcher") == "read_file" for g in pre_groups)
+    write_matchers = [g.get("matcher", "") for g in pre_groups]
+    assert any(
+        all(t in m.split("|") for t in ("write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"))
+        for m in write_matchers
+    )
+    assert any(
+        all(t in m.split("|") for t in ("read_file", "view_file"))
+        for m in write_matchers
+    )
+    post_groups = data["qa-test-quality-guard"]["PostToolUse"]
+    assert any(
+        all(t in g.get("matcher", "").split("|") for t in ("write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"))
+        for g in post_groups
+    )
     stop_hooks = data["qa-stop-verification-gate"]["Stop"]
     assert any("stop-gate" in h.get("command", "") for h in stop_hooks)
 
@@ -697,9 +709,14 @@ def test_expanded_hooks_command_mcp_postwrite_sprawl_step3_and_stop_2a(tmp_path)
 
     hooks_data = json.loads((PROJECT_ROOT / "hooks.json").read_text(encoding="utf-8"))
     pre_matchers = {g.get("matcher") for g in hooks_data["qa-test-quality-guard"]["PreToolUse"]}
-    assert {"write_file|edit_file", "run_command", "browser_.*|call_mcp_tool"}.issubset(pre_matchers)
+    assert {
+        "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "read_file|view_file",
+        "run_command",
+        "browser_.*|call_mcp_tool",
+    }.issubset(pre_matchers)
     post_matchers = {g.get("matcher") for g in hooks_data["qa-test-quality-guard"]["PostToolUse"]}
-    assert "write_file|edit_file" in post_matchers
+    assert "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content" in post_matchers
     assert hooks_data["qa-stop-verification-gate"]["Stop"][0]["timeout"] >= 15
 
     dev_dir = tmp_path / "dev-app"
@@ -930,4 +947,52 @@ def test_pre_read_and_command_guard_blocks_env_after_init(tmp_path):
     )
     assert proc.returncode == 0
     assert json.loads(proc.stdout).get("decision") == "allow"
+
+    # Antigravity IDE tool names: view_file (AbsolutePath), write_to_file, replace_file_content, multi_replace_file_content
+    view_res = handle_pre_read_guard({
+        "toolCall": {"name": "view_file", "args": {"AbsolutePath": str(ws / ".env.local")}},
+        "cwd": str(ws),
+    })
+    assert view_res["decision"] == "deny"
+    assert "[QA Env Read Guard BLOCK]" in view_res["reason"]
+
+    bad_sleep_line = "await page." + "waitForTimeout(500);"
+    assert handle_pre_tool_guard({
+        "toolCall": {"name": "replace_file_content", "args": {"TargetFile": "tests/specs/a.spec.ts", "ReplacementContent": bad_sleep_line}},
+        "cwd": str(ws),
+    })["decision"] == "deny"
+    assert handle_pre_tool_guard({
+        "toolCall": {"name": "multi_replace_file_content", "args": {"TargetFile": "tests/specs/a.spec.ts", "ReplacementChunks": [{"ReplacementContent": bad_sleep_line}]}},
+        "cwd": str(ws),
+    })["decision"] == "deny"
+    assert handle_pre_tool_guard({
+        "toolCall": {"name": "write_to_file", "args": {"TargetFile": "tests/specs/no-id.spec.ts", "CodeContent": "test('missing id', async ({ page }) => {\n  await expect(page.getByRole('alert')).toBeVisible();\n});\n"}},
+        "cwd": str(ws),
+    })["decision"] == "deny"
+
+    # Dual-root copy guard: reading from source_root is allowed; writing into source_root is blocked
+    src_dir = tmp_path / "dev-src"
+    qa_dir = tmp_path / "qa-dual"
+    src_dir.mkdir()
+    qa_dir.mkdir()
+    (qa_dir / "qa-workspace.json").write_text(
+        json.dumps({"source_root": str(src_dir), "qa_root": str(qa_dir)}),
+        encoding="utf-8",
+    )
+    assert handle_pre_command_guard({
+        "toolCall": {"name": "run_command", "args": {"CommandLine": f'Copy-Item "{src_dir}/a.ts" "{qa_dir}/scratch/a.ts"'}},
+        "cwd": str(qa_dir),
+    })["decision"] == "allow"
+    assert handle_pre_command_guard({
+        "toolCall": {"name": "run_command", "args": {"CommandLine": f'cp "{src_dir}/a.ts" "{qa_dir}/scratch/"'}},
+        "cwd": str(qa_dir),
+    })["decision"] == "allow"
+    assert handle_pre_command_guard({
+        "toolCall": {"name": "run_command", "args": {"CommandLine": f'Copy-Item "{qa_dir}/a.ts" -Destination "{src_dir}/a.ts"'}},
+        "cwd": str(qa_dir),
+    })["decision"] == "deny"
+    assert handle_pre_command_guard({
+        "toolCall": {"name": "run_command", "args": {"CommandLine": f'cp "{qa_dir}/a.ts" "{src_dir}/a.ts"'}},
+        "cwd": str(qa_dir),
+    })["decision"] == "deny"
 
