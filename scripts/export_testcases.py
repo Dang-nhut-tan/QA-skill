@@ -6,11 +6,12 @@ executive-ready Excel file (.xlsx) with pastel pill badges, zebra striping, and 
 """
 
 import sys
+import re
 import json
 import math
 import logging
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +194,7 @@ def auto_fit_rows_and_view(
                 max_lines = cell_lines
         ws.row_dimensions[r].height = max(min_height, max_lines * line_height + padding)
 
-def export_to_excel(data: Dict[str, Any], output_path: Path, strict_traceability: bool = False):
+def export_to_excel(data: Dict[str, Any], output_path: Path, strict_traceability: bool = False, quiet: bool = False):
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
 
@@ -393,7 +394,8 @@ def export_to_excel(data: Dict[str, Any], output_path: Path, strict_traceability
             )
             if strict_traceability:
                 raise ValueError(msg)
-            print(f"[WARN] {msg}")
+            if not quiet:
+                print(f"[WARN] {msg}")
     else:
         t_audit = {"metrics": {}, "orphan_requirements": [], "orphan_testcases": [], "duplicate_groups": []}
     t_metrics = t_audit.get("metrics", {})
@@ -455,9 +457,12 @@ def export_to_excel(data: Dict[str, Any], output_path: Path, strict_traceability
     except PermissionError:
         actual_path = output_path.with_name(f"{output_path.stem} (auto-scale){output_path.suffix}")
         wb.save(actual_path)
-        print(f"[NOTE] File '{output_path.name}' is currently locked. Saved auto-scaled copy to: '{actual_path.name}'")
+        if not quiet:
+            print(f"[NOTE] File '{output_path.name}' is currently locked. Saved auto-scaled copy to: '{actual_path.name}'")
 
-    print(f"[OK] Exported: {actual_path} (Total: {len(testcases)} | Critical: {critical_count} | Major: {major_count} | Minor: {minor_count} | Ready: {ready_count})")
+    if not quiet:
+        print(f"[OK] Exported: {actual_path} (Total: {len(testcases)} | Critical: {critical_count} | Major: {major_count} | Minor: {minor_count} | Ready: {ready_count})")
+    return actual_path
 
 def build_template(output_path: Path):
     sample_payload = {
@@ -575,15 +580,87 @@ def print_export_schema(compact: bool = False):
     else:
         print(json.dumps(sample, indent=2, ensure_ascii=False))
 
+_BANNED_JARGON_RE = re.compile(r"\b(?:web_anon|insufficient_privilege)\b", re.IGNORECASE)
+
+
+def _run_verify_all_checks(
+    payload: Dict[str, Any],
+    out_file: Path,
+    module_context_arg: Optional[str],
+    is_compact: bool,
+) -> Optional[str]:
+    """Run traceability, Grey-Box path coverage (when Mermaid exists), and jargon checks."""
+    if validate_traceability is not None:
+        tr_res = validate_traceability(payload)
+        if not tr_res.get("valid", False):
+            try:
+                from traceability_validator import print_report as print_tr_report
+            except ImportError:
+                from scripts.traceability_validator import print_report as print_tr_report
+            print_tr_report(tr_res, compact=is_compact)
+            return "Traceability audit failed"
+
+    ctx_path: Optional[Path] = None
+    if module_context_arg:
+        cand = Path(module_context_arg)
+        if not cand.is_file():
+            err_msg = f"module-context file not found: {cand}"
+            print(f"[ERROR] {err_msg}", file=sys.stderr)
+            return err_msg
+        ctx_path = cand
+    else:
+        sibling = out_file.parent / "module-context.md"
+        if sibling.is_file():
+            try:
+                if "```mermaid" in sibling.read_text(encoding="utf-8", errors="ignore"):
+                    ctx_path = sibling
+            except OSError as exc:
+                logger.debug("Skipping unreadable sibling module-context.md: %s", exc)
+
+    if ctx_path is not None:
+        try:
+            from path_coverage_validator import validate_greybox_path_coverage
+        except ImportError:
+            from scripts.path_coverage_validator import validate_greybox_path_coverage
+        md_text = ctx_path.read_text(encoding="utf-8")
+        if "```mermaid" in md_text:
+            cov_rep = validate_greybox_path_coverage(md_text, payload)
+            if not cov_rep.get("is_valid", False):
+                print("[FAIL] Grey-Box Path Coverage blocked export:")
+                for v in cov_rep.get("violations", [])[:5]:
+                    print(f"  - [{v.get('gate', 'COV')}] {v.get('message', '')}")
+                return "Grey-Box Path Coverage failed"
+
+    for tc in payload.get("testcases", []):
+        if not isinstance(tc, dict):
+            continue
+        for field in ("name", "steps", "expected_result"):
+            val = str(tc.get(field) or "")
+            if _BANNED_JARGON_RE.search(val):
+                print(
+                    f"[FAIL] Raw developer jargon detected in testcase '{tc.get('id', '?')}' "
+                    f"field '{field}'; translate to business Vietnamese."
+                )
+                return "Raw developer jargon detected"
+
+    return None
+
+
 if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help"):
-        print("Usage: python export_testcases.py <input_data.json> <output_workbook.xlsx>")
+        print("Usage: python export_testcases.py <input_data.json> <output_workbook.xlsx> [options]")
         print("       python export_testcases.py --template [output_template.xlsx]")
-        print("       python export_testcases.py --schema")
+        print("       python export_testcases.py --schema [--compact]")
         print("\nOptions:")
-        print("  -h, --help     Show this help message and exit (exit code 0)")
-        print("  -s, --schema   Print expected JSON schema for <input_data.json> and exit (exit code 0)")
-        print("  --template     Generate high-end template workbook")
+        print("  -h, --help                Show this help message and exit (exit code 0)")
+        print("  -s, --schema              Print expected JSON schema for <input_data.json> and exit (exit code 0)")
+        print("  --template                Generate high-end template workbook")
+        print("  --strict-traceability     Fail export when traceability audit has violations")
+        print("  --verify-all              Run traceability + path-coverage + jargon check before exporting")
+        print("  --module-context <path>   Explicit module-context.md path for path-coverage check")
+        print("  --halt-gate2              Record excel artifact and transition state to WAITING_FOR_APPROVED_TESTCASES")
+        print("  --module <name>           Explicit module name for state transition")
+        print("  --compact, -c             Emit single-line summary output")
         sys.exit(0)
 
     if len(sys.argv) >= 2 and sys.argv[1] in ("-s", "--schema"):
@@ -602,17 +679,111 @@ if __name__ == "__main__":
         print("       python export_testcases.py --schema")
         sys.exit(1)
     else:
-        raw_args = [a for a in sys.argv[1:] if a != "--strict-traceability"]
-        strict_mode = "--strict-traceability" in sys.argv[1:]
+        strict_mode = False
+        verify_all = False
+        halt_gate2 = False
+        is_compact = False
+        module_context_arg: Optional[str] = None
+        explicit_module: Optional[str] = None
+        raw_args: List[str] = []
+        idx = 1
+        while idx < len(sys.argv):
+            tok = sys.argv[idx]
+            if tok == "--strict-traceability":
+                strict_mode = True
+                idx += 1
+            elif tok == "--verify-all":
+                verify_all = True
+                idx += 1
+            elif tok == "--halt-gate2":
+                halt_gate2 = True
+                idx += 1
+            elif tok in ("--compact", "-c"):
+                is_compact = True
+                idx += 1
+            elif tok == "--module-context" and idx + 1 < len(sys.argv):
+                module_context_arg = sys.argv[idx + 1]
+                idx += 2
+            elif tok in ("--module", "-m") and idx + 1 < len(sys.argv):
+                explicit_module = sys.argv[idx + 1]
+                idx += 2
+            else:
+                raw_args.append(tok)
+                idx += 1
+
         if len(raw_args) < 2:
-            print("Usage: python export_testcases.py <input_data.json> <output_workbook.xlsx> [--strict-traceability]")
+            print("Usage: python export_testcases.py <input_data.json> <output_workbook.xlsx> [--strict-traceability] [--verify-all] [--halt-gate2] [--compact]")
             sys.exit(1)
+
         in_file = Path(raw_args[0])
         out_file = Path(raw_args[1])
         with open(in_file, "r", encoding="utf-8") as f:
             payload = json.load(f)
+
+        if verify_all:
+            verify_err = _run_verify_all_checks(payload, out_file, module_context_arg, is_compact)
+            if verify_err:
+                sys.exit(1)
+
         try:
-            export_to_excel(payload, out_file, strict_traceability=strict_mode)
+            saved_path = export_to_excel(
+                payload,
+                out_file,
+                strict_traceability=strict_mode or verify_all,
+                quiet=is_compact,
+            )
         except ValueError as exc:
             print(f"[ERROR] {exc}", file=sys.stderr)
             sys.exit(1)
+
+        final_state: Optional[str] = None
+        if halt_gate2:
+            try:
+                from scripts.state_manager import WorkflowStateManager
+            except ImportError:
+                from state_manager import WorkflowStateManager
+            mod_name = (
+                explicit_module
+                or (payload.get("summary") or {}).get("module_name")
+                or out_file.stem.replace("-testcases", "")
+            )
+            mgr = WorkflowStateManager(module_name=mod_name)
+            if not mgr.exists():
+                default_mgr = WorkflowStateManager()
+                if default_mgr.exists():
+                    mgr = default_mgr
+            if mgr.exists():
+                try:
+                    mgr.set_artifact("excel_testcases", saved_path.as_posix())
+                    cur = mgr.get_field("current_state")
+                    if cur == "TESTCASE_GENERATION":
+                        mgr.transition("TESTCASE_REVIEW", note="Verified traceability and path coverage")
+                        cur = "TESTCASE_REVIEW"
+                    if cur == "TESTCASE_REVIEW":
+                        mgr.transition(
+                            "WAITING_FOR_APPROVED_TESTCASES",
+                            note="Delivered verified 3-sheet Excel workbook; awaiting Human Gate 2 approval",
+                        )
+                    final_state = mgr.get_field("current_state")
+                    if final_state != "WAITING_FOR_APPROVED_TESTCASES":
+                        print(
+                            f"[WARN] --halt-gate2: state is '{final_state}' (expected TESTCASE_GENERATION or TESTCASE_REVIEW); state not transitioned.",
+                            file=sys.stderr,
+                        )
+                except (OSError, ValueError, RuntimeError, PermissionError) as exc:
+                    print(f"[ERROR] Gate 2 transition failed: {exc}", file=sys.stderr)
+                    sys.exit(1)
+            else:
+                print(
+                    f"[WARN] --halt-gate2: no .qa-state*.json found for module '{mod_name}'; state not transitioned.",
+                    file=sys.stderr,
+                )
+
+        if is_compact:
+            tc_count = len(payload.get("testcases", []))
+            gap_count = len(payload.get("gaps", []))
+            print(
+                f"[OK] Exported {saved_path} "
+                f"(TCs={tc_count}, Gaps={gap_count}, Verify={'PASS' if verify_all else 'SKIP'}, "
+                f"State={final_state or 'N/A'})"
+            )

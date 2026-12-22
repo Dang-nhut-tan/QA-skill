@@ -295,6 +295,36 @@ class TestQualityGateRegression(unittest.TestCase):
             self.assertEqual(code_good, 0)
             self.assertEqual(rep_good["block_count"], 0)
 
+    def test_17_pw006_covers_all_layered_qa_files_and_utils(self):
+        from scripts.workspace_config import init_workspace
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dev_dir = root / "dev"
+            qa_dir = root / "qa"
+            dev_dir.mkdir()
+            init_workspace(qa_dir, str(dev_dir), no_comments=True)
+
+            sample_paths = [
+                qa_dir / "data" / "factories" / "product.factory.ts",
+                qa_dir / "data" / "models" / "product.model.ts",
+                qa_dir / "api" / "product.client.ts",
+                qa_dir / "fixtures" / "product.fixture.ts",
+                qa_dir / "tests" / "setup" / "auth.setup.ts",
+                qa_dir / "utils" / "random-generator.ts",
+            ]
+            for sp in sample_paths:
+                sp.parent.mkdir(parents=True, exist_ok=True)
+                sp.write_text("// prohibited comment\nexport const x = 1;\n", encoding="utf-8")
+
+            code, report = run_quality_gate(target_paths=sample_paths, workspace_root=qa_dir)
+            self.assertEqual(code, 1)
+            self.assertEqual(report["block_count"], len(sample_paths))
+            for sp in sample_paths:
+                rel = str(sp.relative_to(qa_dir))
+                self.assertIn(rel, report["results"])
+                self.assertEqual(report["results"][rel][0]["rule_id"], "PW-006")
+
 
 if __name__ == "__main__":
     unittest.main()

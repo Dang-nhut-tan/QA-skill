@@ -44,12 +44,14 @@ try:
     from scripts.workspace_config import (
         NON_DISABLEABLE_RULES,
         find_js_ts_comment_lines,
+        is_comment_checked_path,
         load_workspace_config,
     )
 except ImportError:
     from workspace_config import (
         NON_DISABLEABLE_RULES,
         find_js_ts_comment_lines,
+        is_comment_checked_path,
         load_workspace_config,
     )
 
@@ -652,7 +654,7 @@ def lint_file(file_path: Path, workspace_config: Optional[Dict[str, Any]] = None
 
     if is_js_ts and qg.get("no_comments"):
         suffixes = tuple(str(s).lower() for s in qg.get("comment_check_suffixes", ()))
-        if suffixes and file_path.name.lower().endswith(suffixes):
+        if is_comment_checked_path(file_path, suffixes):
             allow_directives = bool(qg.get("allow_comment_directives", True))
             for comment_line, snippet in find_js_ts_comment_lines(content, allow_directives=allow_directives):
                 violations.append(LintViolation(

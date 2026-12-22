@@ -190,6 +190,13 @@ if __name__ == "__main__":
     parser.add_argument("--id", dest="tc_id", help="Extract a single test case by ID")
     parser.add_argument("--json", action="store_true", help="Output raw JSON to stdout")
     parser.add_argument("--compact", "-c", action="store_true", help="Minify JSON and omit empty/row fields")
+    parser.add_argument(
+        "--approve-and-transition",
+        action="store_true",
+        help="Atomically bind SHA-256 human approval and transition to AUTOMATION_IMPLEMENTATION",
+    )
+    parser.add_argument("--module", default=None, help="Optional module name for state transition")
+    parser.add_argument("--approval-token", default=None, help="Explicit human approval token required with --approve-and-transition")
 
     args = parser.parse_args()
 
@@ -199,6 +206,41 @@ if __name__ == "__main__":
     if not res.get("success"):
         print(f"[ERROR] {res.get('error')}", file=sys.stderr)
         sys.exit(1)
+
+    if args.approve_and_transition:
+        if not args.approval_token or not args.approval_token.strip():
+            print(
+                "[ERROR] --approve-and-transition requires explicit --approval-token from human reviewer",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        if res.get("automation_ready_count", 0) <= 0:
+            print(
+                "[ERROR] 0 test cases marked Automation Ready = Yes; halting transition.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        try:
+            from scripts.state_manager import WorkflowStateManager
+        except ImportError:
+            from state_manager import WorkflowStateManager
+        try:
+            mgr = WorkflowStateManager(module_name=args.module)
+            mgr.record_human_approval(
+                approved=True,
+                approved_by="human",
+                workbook_path=str(file_p.resolve()),
+            )
+            mgr.transition(
+                "AUTOMATION_IMPLEMENTATION",
+                note="Approved Excel loaded",
+                approval_token=args.approval_token.strip(),
+            )
+        except (OSError, ValueError, RuntimeError, PermissionError) as exc:
+            print(f"[ERROR] Gate 2 approval/transition failed: {exc}", file=sys.stderr)
+            sys.exit(1)
+        gate2_stream = sys.stdout if (args.output or args.summary) else sys.stderr
+        print("[GATE-2 OK] Approved SHA-256 & transitioned -> AUTOMATION_IMPLEMENTATION", file=gate2_stream)
 
     # 1. If ready-only combined with output file requested: write clean ready payload to disk
     if args.ready_only and args.output:

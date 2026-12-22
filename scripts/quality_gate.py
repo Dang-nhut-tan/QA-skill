@@ -158,15 +158,21 @@ def validate_qa_workflow_state(state_path: Path) -> List[LintViolation]:
     guards = data.get("guards", [])
     for guard in guards:
         if isinstance(guard, dict):
-            spec_path = guard.get("spec_path") or guard.get("guard_file")
-            if not spec_path:
+            proof_ref = (
+                guard.get("spec_path")
+                or guard.get("guard_file")
+                or guard.get("evidence")
+                or guard.get("proof")
+                or guard.get("report_path")
+            )
+            if not (isinstance(proof_ref, str) and proof_ref.strip()):
                 violations.append(LintViolation(
                     1,
                     "UNVERIFIED_GUARD_VIOLATION",
-                    f"Guard '{guard.get('id', 'unknown')}' registered without spec_path in tests/guards/.",
+                    f"Guard '{guard.get('id', 'unknown')}' registered without proof reference (evidence, report_path, or spec_path).",
                     severity="BLOCK",
                     rule_id="QA-003",
-                    remediation="Provide verified guard script path in tests/guards/."
+                    remediation="Provide verified proof reference via evidence, report_path, or spec_path in state guards."
                 ))
 
     # Rule QA-004: Approval Gate Protection

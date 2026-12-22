@@ -19,14 +19,14 @@ description: Maps entry points, cycle-safe AST call trees, and non-IT Mermaid fl
   * **L3 (Dependencies):** Upstream callers & downstream callees (~100–250t).
   * **L4 (Targeted Snippet):** Specific function block bounded by `MAX_SNIPPET_LINES = 60` (returns `continuation_hint` if longer; snippet truncation does NOT trigger `DISCOVERY_INCOMPLETE`). Fetch only for complex branching, math, security, or error handling.
   * **L5 (Full File):** Explicit exception only.
-* **Method Reuse Discovery:** Run `qa-agent discover "<action_name>" --repo "<repo_path>"` (defaults to `--level 2`; supports `--level 4` on demand and deterministic fallback across Page Object dirs) to classify candidates into: `DIRECT_REUSE`, `CONDITIONAL_REUSE`, `NOT_REUSABLE`, `NOT_FOUND`.
+* **Method Reuse Discovery:** Run batch `qa-agent discover --actions "a1,a2,a3" --repo "<repo_path>" --compact` (or single `qa-agent discover "<action_name>" --repo "<repo_path>"`; defaults to `--level 2`, `--level 4` on demand, deterministic fallback across Page Object dirs) to classify candidates into: `DIRECT_REUSE`, `CONDITIONAL_REUSE`, `NOT_REUSABLE`, `NOT_FOUND`.
 
 ## 3. Execution Steps
 1. **Incremental Cache:** If `git rev-parse HEAD` / source hashes match `.qa-state*.json` and `reports/<module>/module-context.md` exists, reuse cached context (0 tokens).
-2. **Verify & Refresh Graph:** Check `codegraph --version` (halt and ask user before static fallback if missing), then run `codegraph sync <repo-path>` and trace chains via `codegraph path "<Entry>" "<Target>"`.
+2. **Verify & Reuse Fresh Graph:** Reuse the fresh index synced by Step 0 `qa-agent preflight --compact`; run `codegraph sync <repo-path>` only when Step 0 was skipped or commits changed (check `codegraph --version` if missing), then trace chains via `codegraph path "<Entry>" "<Target>"`.
 3. **Extract & Tag Facts:** Inspect L2 signatures first (L4 only for high-risk logic) and label every fact: `[CODE-CONFIRMED]`, `[DOC-CONFIRMED]`, `[RUNTIME-CONFIRMED]`, `[INFERRED]`, or `[UNKNOWN]`.
 4. **Export `reports/<module>/module-context.md` & Transition:**
-   * Success: `qa-agent state transition GAP_ANALYSIS "Completed CodeGraph context discovery"`.
+   * Success: `qa-agent state step-complete GAP_ANALYSIS --artifact module_context=reports/<module>/module-context.md "Completed CodeGraph context discovery"`.
    * Truncated/blocked: `qa-agent state transition DISCOVERY_INCOMPLETE "<cause & untraversed nodes>"` (confirm with user before proceeding).
 
 ## 4. Mandatory Operational Business & Technical Flowchart Specification (Mermaid)

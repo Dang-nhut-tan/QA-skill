@@ -107,7 +107,20 @@ def test_hooks_json_structure():
     data = json.loads(hooks_path.read_text(encoding="utf-8"))
     assert "SessionStart" in data["qa-session-resumption"]
     pre_groups = data["qa-test-quality-guard"]["PreToolUse"]
-    assert any(g.get("matcher") == "write_file|edit_file" for g in pre_groups)
+    write_matchers = [g.get("matcher", "") for g in pre_groups]
+    assert any(
+        all(t in m.split("|") for t in ("write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"))
+        for m in write_matchers
+    )
+    assert any(
+        all(t in m.split("|") for t in ("read_file", "view_file"))
+        for m in write_matchers
+    )
+    post_groups = data["qa-test-quality-guard"]["PostToolUse"]
+    assert any(
+        all(t in g.get("matcher", "").split("|") for t in ("write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"))
+        for g in post_groups
+    )
     stop_hooks = data["qa-stop-verification-gate"]["Stop"]
     assert any("stop-gate" in h.get("command", "") for h in stop_hooks)
 
@@ -190,10 +203,10 @@ def test_hook_subprocess_fail_open_on_invalid_stdin():
 
 
 def test_skills_frontmatter_token_budget_and_rules_streamlining():
-    """T1: Verify 14 skill frontmatters and rules/AGENTS.md meet always-on token budget ceilings."""
+    """T1: Verify 11 skill frontmatters and rules/AGENTS.md meet always-on token budget ceilings."""
     skills_dir = PROJECT_ROOT / "skills"
     skill_files = sorted(skills_dir.glob("*/SKILL.md"))
-    assert len(skill_files) == 14
+    assert len(skill_files) == 11
 
     total_desc_chars = 0
     total_inner_fm_chars = 0
@@ -240,9 +253,9 @@ def test_module_intake_no_research_subagent_and_benchmark_scope():
 
 
 def test_zero_executable_python_scripts_in_skills_and_retain_image_notes():
-    """T3 & T7: Verify 0 executable `python scripts/` calls across 14 skills and retain image script notes."""
+    """T3 & T7: Verify 0 executable `python scripts/` calls across 11 skills and retain image script notes."""
     skill_files = sorted((PROJECT_ROOT / "skills").glob("*/SKILL.md"))
-    assert len(skill_files) == 14
+    assert len(skill_files) == 11
     hits = []
     cmd_pattern = re.compile(r"python3?(?:\s+-[^\s]+)*\s+(?:-m\s+scripts\.|scripts/)")
     for skill_file in skill_files:
@@ -252,13 +265,15 @@ def test_zero_executable_python_scripts_in_skills_and_retain_image_notes():
     assert hits == [], f"Found residual executable python scripts/ commands: {hits}"
 
     assert not (PROJECT_ROOT / "skills" / "gap-reproduction").exists()
+    for merged_skill in ("automation-readiness", "testcase-review-export", "continuous-learning"):
+        assert not (PROJECT_ROOT / "skills" / merged_skill).exists()
     for skill_name in ("playwright-investigation",):
         text = (PROJECT_ROOT / "skills" / skill_name / "SKILL.md").read_text(encoding="utf-8")
         assert "qa-agent verify-images" in text
         assert "verify_and_embed_images.py" in text
 
-    readiness_text = (PROJECT_ROOT / "skills" / "automation-readiness" / "SKILL.md").read_text(encoding="utf-8")
-    assert "qa-agent read-approved <approved_workbook.xlsx> --ready-only -o approved-ready.json" in readiness_text
+    impl_text = (PROJECT_ROOT / "skills" / "automation-implementation" / "SKILL.md").read_text(encoding="utf-8")
+    assert "qa-agent read-approved <approved_workbook.xlsx> --ready-only -o approved-ready.json" in impl_text
 
 
 def test_quick_audit_compact_cli_output(tmp_path, monkeypatch, capsys):
@@ -488,9 +503,8 @@ def test_quick_audit_compact_confirmed_bug_count(tmp_path, monkeypatch, capsys):
 
 
 def test_excel_testcase_skills_mandate_vietnamese_content():
-    """Verify Step 4/5 skills, rules, and terminology guide mandate Vietnamese Excel content."""
+    """Verify Step 4/5 skill, rules, and terminology guide mandate Vietnamese Excel content."""
     tc_design = (PROJECT_ROOT / "skills" / "testcase-design" / "SKILL.md").read_text(encoding="utf-8")
-    tc_review = (PROJECT_ROOT / "skills" / "testcase-review-export" / "SKILL.md").read_text(encoding="utf-8")
     term_guide = (PROJECT_ROOT / "references" / "business-terminology-guide.md").read_text(encoding="utf-8")
     rules_md = (PROJECT_ROOT / "rules" / "AGENTS.md").read_text(encoding="utf-8")
 
@@ -498,7 +512,7 @@ def test_excel_testcase_skills_mandate_vietnamese_content():
     assert "clear, professional **English**" not in tc_design
     assert "Vietnamese" in tc_design
     assert "tiếng Việt" in tc_design
-    assert "Mandatory Vietnamese Content Gate" in tc_review
+    assert "Mandatory Vietnamese Content Gate" in tc_design
     assert "Vietnamese" in term_guide
     assert "tiếng Việt" in term_guide
     assert "Excel content in Vietnamese" in rules_md
@@ -681,4 +695,304 @@ def test_pw007_blocked_in_pre_tool_use_and_stop_gate(tmp_path):
     })
     assert stop_res["decision"] == "continue"
     assert "[PW-007]" in stop_res["reason"]
+
+
+def test_expanded_hooks_command_mcp_postwrite_sprawl_step3_and_stop_2a(tmp_path):
+    """Verify 5 hook points, pre-command-guard, 1A MCP guard, post-write-guard, root sprawl, Step 3 guard, and 2A Stop."""
+    from scripts.antigravity_hook import (
+        handle_post_write_guard,
+        handle_pre_command_guard,
+        handle_pre_mcp_guard,
+        handle_pre_tool_guard,
+        handle_stop_gate,
+    )
+
+    hooks_data = json.loads((PROJECT_ROOT / "hooks.json").read_text(encoding="utf-8"))
+    pre_matchers = {g.get("matcher") for g in hooks_data["qa-test-quality-guard"]["PreToolUse"]}
+    assert {
+        "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "read_file|view_file",
+        "run_command",
+        "browser_.*|call_mcp_tool",
+    }.issubset(pre_matchers)
+    post_matchers = {g.get("matcher") for g in hooks_data["qa-test-quality-guard"]["PostToolUse"]}
+    assert "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content" in post_matchers
+    assert hooks_data["qa-stop-verification-gate"]["Stop"][0]["timeout"] >= 15
+
+    dev_dir = tmp_path / "dev-app"
+    qa_dir = tmp_path / "qa-app"
+    art_dir = tmp_path / "artifacts"
+    dev_dir.mkdir()
+    qa_dir.mkdir()
+    art_dir.mkdir()
+    (qa_dir / "qa-workspace.json").write_text(
+        json.dumps({"version": 1, "source_root": str(dev_dir), "qa_root": "."}),
+        encoding="utf-8",
+    )
+
+    # 1. PreToolUse write_file catches PW-003, QA-006, Root Sprawl, and Step 3 permanent spec creation
+    sprawl_res = handle_pre_tool_guard({
+        "toolCall": {"name": "write_file", "args": {"Path": str(qa_dir / "order-gaps.md"), "Content": "# Gaps"}},
+        "workspacePaths": [str(qa_dir)],
+    })
+    assert sprawl_res["decision"] == "deny"
+    assert "Root Sprawl" in sprawl_res["reason"]
+
+    (qa_dir / ".qa-state-order.json").write_text(
+        json.dumps({"module_name": "Order", "execution_mode": "standard", "current_state": "RUNTIME_INVESTIGATION", "artifacts": {}}),
+        encoding="utf-8",
+    )
+    step3_res = handle_pre_tool_guard({
+        "toolCall": {"name": "write_file", "args": {"Path": str(qa_dir / "tests" / "ui" / "order.spec.ts"), "Content": "test('TC-1', async () => { await expect(true).toBe(true); });"}},
+        "workspacePaths": [str(qa_dir)],
+    })
+    assert step3_res["decision"] == "deny"
+    assert "Step 3 Boundary" in step3_res["reason"]
+
+    # Advance state to AUTOMATION_IMPLEMENTATION -> check PW-003 + QA-006 on full write
+    (qa_dir / ".qa-state-order.json").write_text(
+        json.dumps({"module_name": "Order", "execution_mode": "standard", "current_state": "AUTOMATION_IMPLEMENTATION", "artifacts": {}}),
+        encoding="utf-8",
+    )
+    no_id_assert = handle_pre_tool_guard({
+        "toolCall": {"name": "write_file", "args": {"Path": str(qa_dir / "tests" / "ui" / "order.spec.ts"), "Content": "test('missing id', async ({ page }) => {\n  await page.goto('/x');\n});\n"}},
+        "workspacePaths": [str(qa_dir)],
+    })
+    assert no_id_assert["decision"] == "deny"
+    assert "[PW-003]" in no_id_assert["reason"]
+    assert "[QA-006]" in no_id_assert["reason"]
+
+    # 2. pre-command-guard blocks --headed, --no-verify, --workers=10, and shell write to source_root
+    for bad_cmd in (
+        "npx playwright test --headed",
+        "git commit --no-verify -m 'bypass'",
+        "npx playwright test --workers=10",
+        f"Remove-Item -Force {dev_dir}/src/App.tsx",
+    ):
+        res_cmd = handle_pre_command_guard({
+            "toolCall": {"name": "run_command", "args": {"CommandLine": bad_cmd}},
+            "cwd": str(qa_dir),
+            "workspacePaths": [str(qa_dir)],
+        })
+        assert res_cmd["decision"] == "deny", f"Expected deny for: {bad_cmd}"
+
+    # Safe read command referencing source_root with 2>&1 is allowed
+    safe_cmd = handle_pre_command_guard({
+        "toolCall": {"name": "run_command", "args": {"CommandLine": f"git -C {dev_dir} status 2>&1"}},
+        "cwd": str(qa_dir),
+        "workspacePaths": [str(qa_dir)],
+    })
+    assert safe_cmd["decision"] == "allow"
+
+    # 3. Decision 1A pre-mcp-guard: denies when local @playwright/test missing; allows up to 8 snapshots when present
+    mcp_missing = handle_pre_mcp_guard({
+        "toolCall": {"name": "browser_snapshot", "args": {}},
+        "workspacePaths": [str(qa_dir)],
+        "artifactDirectoryPath": str(art_dir),
+        "conversationId": "conv-1",
+        "lastUserInput": "verify order",
+    })
+    assert mcp_missing["decision"] == "deny"
+    assert "install-playwright" in mcp_missing["reason"]
+
+    (qa_dir / "node_modules" / "@playwright" / "test").mkdir(parents=True)
+    for idx in range(1, 9):
+        ok_snap = handle_pre_mcp_guard({
+            "toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "playwright", "ToolName": "browser_snapshot"}},
+            "workspacePaths": [str(qa_dir)],
+            "artifactDirectoryPath": str(art_dir),
+            "conversationId": "conv-1",
+            "lastUserInput": "verify order",
+        })
+        assert ok_snap["decision"] == "allow", f"Snapshot {idx} should be allowed"
+    ninth_snap = handle_pre_mcp_guard({
+        "toolCall": {"name": "browser_snapshot", "args": {}},
+        "workspacePaths": [str(qa_dir)],
+        "artifactDirectoryPath": str(art_dir),
+        "conversationId": "conv-1",
+        "lastUserInput": "verify order",
+    })
+    assert ninth_snap["decision"] == "deny"
+    assert "quota exceeded" in ninth_snap["reason"]
+
+    # 4. post-write-guard silently injects file:/// fallback link into *-gaps.md
+    rep_dir = qa_dir / "reports" / "Order"
+    ev_dir = rep_dir / "evidence"
+    ev_dir.mkdir(parents=True)
+    (ev_dir / "s1.png").write_bytes(b"PNG")
+    gap_md = rep_dir / "order-gaps.md"
+    gap_md.write_text("# Gaps\n\n![Shot](evidence/s1.png)\n", encoding="utf-8")
+    post_res = handle_post_write_guard({
+        "toolCall": {"name": "write_file", "args": {"Path": str(gap_md)}},
+        "workspacePaths": [str(qa_dir)],
+    })
+    assert post_res == {}
+    assert "file:///" in gap_md.read_text(encoding="utf-8")
+
+    # 5. Decision 2A stop-gate cleans untracked intermediates when COMPLETED without touching deliverables
+    subprocess.run(["git", "init"], cwd=str(qa_dir), capture_output=True, check=True)
+    xlsx = rep_dir / "order-testcases.xlsx"
+    xlsx.write_bytes(b"XLSX")
+    ready_tmp = rep_dir / "approved-ready.json"
+    ready_tmp.write_text("{}", encoding="utf-8")
+    tc_tmp = rep_dir / "order-testcases.json"
+    tc_tmp.write_text("{}", encoding="utf-8")
+    bak_tmp = qa_dir / ".qa-state-order.json.bak"
+    bak_tmp.write_text("{}", encoding="utf-8")
+    api_tmp = qa_dir / "scratch" / "api-response-gap1.json"
+    api_tmp.parent.mkdir(parents=True, exist_ok=True)
+    api_tmp.write_text("{}", encoding="utf-8")
+    (qa_dir / ".qa-state-order.json").write_text(
+        json.dumps({"module_name": "Order", "current_state": "COMPLETED", "artifacts": {"excel_testcases": "reports/Order/order-testcases.xlsx"}, "test_runs": [{"test_id": "TC-1", "status": "PASSED", "exit_code": 0}]}),
+        encoding="utf-8",
+    )
+    stop_ok = handle_stop_gate({
+        "workspacePaths": [str(qa_dir)],
+        "artifactDirectoryPath": str(art_dir),
+        "conversationId": "conv-1",
+        "lastUserInput": "verify order",
+        "continuationActive": False,
+        "terminationReason": "NO_TOOL_CALL",
+    })
+    assert stop_ok == {"decision": "allow"}
+    assert not ready_tmp.exists()
+    assert not tc_tmp.exists()
+    assert not bak_tmp.exists()
+    assert not api_tmp.exists()
+    assert gap_md.exists() and xlsx.exists() and (ev_dir / "s1.png").exists()
+
+
+def test_pre_read_and_command_guard_blocks_env_after_init(tmp_path):
+    """Verify read_file and shell reads of protected .env files are blocked once qa-workspace.json exists."""
+    from scripts.antigravity_hook import handle_pre_command_guard, handle_pre_read_guard
+
+    ws = tmp_path / "qa-repo"
+    ws.mkdir()
+
+    # Before project init (no qa-workspace.json): fail-open / allowed
+    assert handle_pre_read_guard({
+        "toolCall": {"name": "read_file", "args": {"Path": str(ws / ".env.local")}},
+        "cwd": str(ws),
+    })["decision"] == "allow"
+    assert handle_pre_command_guard({
+        "toolCall": {"name": "run_command", "args": {"CommandLine": "Get-Content .env.local"}},
+        "cwd": str(ws),
+    })["decision"] == "allow"
+
+    # After project init (qa-workspace.json exists)
+    (ws / "qa-workspace.json").write_text(
+        json.dumps({"source_root": str(ws), "qa_root": str(ws)}),
+        encoding="utf-8",
+    )
+
+    for blocked_name in (".env", ".env.local", ".env.staging"):
+        res = handle_pre_read_guard({
+            "toolCall": {"name": "read_file", "args": {"Path": str(ws / blocked_name)}},
+            "cwd": str(ws),
+        })
+        assert res["decision"] == "deny", f"Expected deny for {blocked_name}"
+        assert "[QA Env Read Guard BLOCK]" in res["reason"]
+
+    for allowed_name in (".env.example", ".env.sample", ".env.template", "src/App.tsx"):
+        res = handle_pre_read_guard({
+            "toolCall": {"name": "read_file", "args": {"Path": str(ws / allowed_name)}},
+            "cwd": str(ws),
+        })
+        assert res["decision"] == "allow", f"Expected allow for {allowed_name}"
+
+    # Read-only block: write_file on .env.local without secret literals remains allowed
+    assert handle_pre_tool_guard({
+        "toolCall": {"name": "write_file", "args": {"Path": str(ws / ".env.local"), "Content": "BASE_URL=http://localhost:3000\n"}},
+        "cwd": str(ws),
+    })["decision"] == "allow"
+
+    blocked_cmds = [
+        "Get-Content .env.local",
+        "cat .env",
+        "type .\\.env.local",
+        "python -c \"print(open('.env.local').read())\"",
+        "node -e \"console.log(require('fs').readFileSync('.env.local','utf8'))\"",
+        "qa-agent workspace set-env --dir . --user u; cat .env.local",
+    ]
+    for cmd in blocked_cmds:
+        res = handle_pre_command_guard({
+            "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+            "cwd": str(ws),
+        })
+        assert res["decision"] == "deny", f"Expected deny for command: {cmd}"
+        assert "[QA Env Read Guard BLOCK]" in res["reason"]
+
+    allowed_cmds = [
+        "Get-Content .env.example",
+        "cat .env.sample",
+        "Test-Path .env.local",
+        "git check-ignore .env.local",
+        "qa-agent workspace set-env --dir . --base-url http://localhost:3000",
+        "npx playwright test",
+    ]
+    for cmd in allowed_cmds:
+        res = handle_pre_command_guard({
+            "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+            "cwd": str(ws),
+        })
+        assert res["decision"] == "allow", f"Expected allow for command: {cmd}"
+
+    # Subprocess fail-open check for pre-read-guard
+    proc = subprocess.run(
+        [sys.executable, str(HOOK_SCRIPT), "pre-read-guard"],
+        input="{{{invalid-json",
+        capture_output=True,
+        text=True,
+        cwd=str(PROJECT_ROOT),
+    )
+    assert proc.returncode == 0
+    assert json.loads(proc.stdout).get("decision") == "allow"
+
+    # Antigravity IDE tool names: view_file (AbsolutePath), write_to_file, replace_file_content, multi_replace_file_content
+    view_res = handle_pre_read_guard({
+        "toolCall": {"name": "view_file", "args": {"AbsolutePath": str(ws / ".env.local")}},
+        "cwd": str(ws),
+    })
+    assert view_res["decision"] == "deny"
+    assert "[QA Env Read Guard BLOCK]" in view_res["reason"]
+
+    bad_sleep_line = "await page." + "waitForTimeout(500);"
+    assert handle_pre_tool_guard({
+        "toolCall": {"name": "replace_file_content", "args": {"TargetFile": "tests/specs/a.spec.ts", "ReplacementContent": bad_sleep_line}},
+        "cwd": str(ws),
+    })["decision"] == "deny"
+    assert handle_pre_tool_guard({
+        "toolCall": {"name": "multi_replace_file_content", "args": {"TargetFile": "tests/specs/a.spec.ts", "ReplacementChunks": [{"ReplacementContent": bad_sleep_line}]}},
+        "cwd": str(ws),
+    })["decision"] == "deny"
+    assert handle_pre_tool_guard({
+        "toolCall": {"name": "write_to_file", "args": {"TargetFile": "tests/specs/no-id.spec.ts", "CodeContent": "test('missing id', async ({ page }) => {\n  await expect(page.getByRole('alert')).toBeVisible();\n});\n"}},
+        "cwd": str(ws),
+    })["decision"] == "deny"
+
+    # Dual-root copy guard: reading from source_root is allowed; writing into source_root is blocked
+    src_dir = tmp_path / "dev-src"
+    qa_dir = tmp_path / "qa-dual"
+    src_dir.mkdir()
+    qa_dir.mkdir()
+    (qa_dir / "qa-workspace.json").write_text(
+        json.dumps({"source_root": str(src_dir), "qa_root": str(qa_dir)}),
+        encoding="utf-8",
+    )
+    assert handle_pre_command_guard({
+        "toolCall": {"name": "run_command", "args": {"CommandLine": f'Copy-Item "{src_dir}/a.ts" "{qa_dir}/scratch/a.ts"'}},
+        "cwd": str(qa_dir),
+    })["decision"] == "allow"
+    assert handle_pre_command_guard({
+        "toolCall": {"name": "run_command", "args": {"CommandLine": f'cp "{src_dir}/a.ts" "{qa_dir}/scratch/"'}},
+        "cwd": str(qa_dir),
+    })["decision"] == "allow"
+    assert handle_pre_command_guard({
+        "toolCall": {"name": "run_command", "args": {"CommandLine": f'Copy-Item "{qa_dir}/a.ts" -Destination "{src_dir}/a.ts"'}},
+        "cwd": str(qa_dir),
+    })["decision"] == "deny"
+    assert handle_pre_command_guard({
+        "toolCall": {"name": "run_command", "args": {"CommandLine": f'cp "{qa_dir}/a.ts" "{src_dir}/a.ts"'}},
+        "cwd": str(qa_dir),
+    })["decision"] == "deny"
 

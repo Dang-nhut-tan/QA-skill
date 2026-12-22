@@ -11,11 +11,53 @@
   "qa-test-quality-guard": {
     "PreToolUse": [
       {
-        "matcher": "write_file|edit_file",
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
         "hooks": [
           {
             "type": "command",
             "command": "qa-agent-hook pre-tool-guard || qa-agent hook pre-tool-guard || python scripts/antigravity_hook.py pre-tool-guard || python3 scripts/antigravity_hook.py pre-tool-guard",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "read_file|view_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "qa-agent-hook pre-read-guard || qa-agent hook pre-read-guard || python scripts/antigravity_hook.py pre-read-guard || python3 scripts/antigravity_hook.py pre-read-guard",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "qa-agent-hook pre-command-guard || qa-agent hook pre-command-guard || python scripts/antigravity_hook.py pre-command-guard || python3 scripts/antigravity_hook.py pre-command-guard",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "browser_.*|call_mcp_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "qa-agent-hook pre-mcp-guard || qa-agent hook pre-mcp-guard || python scripts/antigravity_hook.py pre-mcp-guard || python3 scripts/antigravity_hook.py pre-mcp-guard",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "qa-agent-hook post-write-guard || qa-agent hook post-write-guard || python scripts/antigravity_hook.py post-write-guard || python3 scripts/antigravity_hook.py post-write-guard",
             "timeout": 10
           }
         ]
@@ -27,7 +69,7 @@
       {
         "type": "command",
         "command": "qa-agent-hook stop-gate || qa-agent hook stop-gate || python scripts/antigravity_hook.py stop-gate || python3 scripts/antigravity_hook.py stop-gate",
-        "timeout": 10
+        "timeout": 15
       }
     ]
   }

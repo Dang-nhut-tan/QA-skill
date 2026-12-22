@@ -27,6 +27,8 @@ description: Verifies backend/API gaps via direct HTTP calls and embeds sanitize
 | **`API-DEF-03`** | **RBAC / Privilege Escalation** | Low-privilege role accesses privileged endpoint without `401` / `403`. |
 | **`API-DEF-04`** | **Race Condition & Idempotency Failure** | 2–5 concurrent identical requests create duplicate mutations / double-billing. |
 | **`API-DEF-05`** | **Contract & Schema Inconsistency** | Returns `200 OK` with error JSON payload or unexpected types breaking client parser. |
+| **`API-DEF-06`** | **Partial Update State Clobbering & Validation Drift** | `PATCH`/`PUT` omitting status/flags overwrites existing state (e.g., `hide` → `show`) or skips `POST` validation. |
+| **`API-DEF-07`** | **IDOR / Cross-Scope Object Access** | Direct `:id` access/mutation bypasses ownership/tenant/role filter enforced on list endpoints. |
 
 ## 4. Production Safety Gate, Execution & Cleanup
 1. **Production Safety Gate:** Auto-mutate ONLY allowlisted environments (`localhost`, `127.0.0.1`, `*.test`, `*.local`, `dev.*`, `staging.*`, `uat.*`); **HALT** and request confirmation for Production. Cap concurrency at **≤ 5 concurrent requests**. Prefix test entities with `[QA-TEST]` or `qa_<timestamp>_<uuid>`. Mask credentials (`Bearer [REDACTED]`, cookies, PII) in all logs/reports.

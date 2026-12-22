@@ -28,17 +28,14 @@ sys.path.insert(0, str(SYSTEM_ROOT / "scripts"))
 REQUIRED_CANONICAL_SKILLS = [
     "api-investigation",
     "automation-implementation",
-    "automation-readiness",
     "bug-reporting",
     "codegraph-context-discovery",
-    "continuous-learning",
     "init-project",
     "module-intake",
     "playwright-investigation",
     "requirement-gap-analysis",
     "test-execution-debugging",
     "testcase-design",
-    "testcase-review-export",
     "workflow-orchestrator",
 ]
 
@@ -116,7 +113,7 @@ def validate_skill_metadata(skills_root=None):
 
     discovered_dirs = [d.name for d in root.iterdir() if d.is_dir()]
 
-    # 1. Require all 14 canonical skills
+    # 1. Require all 11 canonical skills
     missing_skills = [sk for sk in REQUIRED_CANONICAL_SKILLS if sk not in discovered_dirs]
     if missing_skills:
         return ("FAIL", f"Missing required canonical skill(s): {missing_skills}")

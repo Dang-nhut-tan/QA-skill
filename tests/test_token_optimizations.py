@@ -321,3 +321,292 @@ def test_g3_compact_outputs_batch_discover_learn_id_and_ci_template(tmp_path):
     assert isinstance(yaml.safe_load(ci_text), dict)
     assert ci_text.index("id: check_pw") < ci_text.index("uses: actions/setup-node@v4")
     assert "QA_AGENT_REF" in ci_text
+
+
+def test_export_verify_all_halt_gate2_and_read_approved_transition(tmp_path):
+    """Verify single-turn export --verify-all --halt-gate2 and read-approved --approve-and-transition."""
+    def _run_ws_cli(*args: str, cwd: Path) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-B", str(PROJECT_ROOT / "scripts" / "cli.py"), *args],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+
+    ws = tmp_path / "qa-pipe"
+    ws.mkdir()
+    (ws / ".env.local").write_text("STAGING_URL=https://staging.example.com\n", encoding="utf-8")
+
+    # 1. state init auto-detects STAGING_URL from .env.local without touching credentials
+    init_res = _run_ws_cli("state", "init", "Billing", "--mode", "standard", cwd=ws)
+    assert init_res.returncode == 0
+    mgr = WorkflowStateManager(str(ws), module_name="Billing")
+    assert mgr.get_field("environment.tier") == "staging"
+    assert mgr.get_field("environment.base_url") == "https://staging.example.com"
+
+    mgr.transition("CONTEXT_DISCOVERY", "Step 1")
+    mgr.transition("GAP_ANALYSIS", "Step 2")
+    mgr.transition("RUNTIME_INVESTIGATION", "Step 3")
+    mgr.transition("TESTCASE_GENERATION", "Step 4")
+
+    # 2. Export pipeline blocks banned dev jargon
+    rep_dir = ws / "reports" / "Billing"
+    rep_dir.mkdir(parents=True)
+    ctx_md = rep_dir / "module-context.md"
+    ctx_md.write_text(
+        "```mermaid\n"
+        "flowchart TD\n"
+        "  A([Start]) --> B{Valid}\n"
+        "  B -->|Yes| C([OK])\n"
+        "  B -->|No| D([Err])\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    bad_payload = rep_dir / "bad.json"
+    bad_payload.write_text(
+        json.dumps({
+            "summary": {"module_name": "Billing"},
+            "requirements": ["REQ-1"],
+            "testcases": [
+                {
+                    "id": "TC-BIL-001",
+                    "module": "Billing",
+                    "name": "Chặn web_anon truy cập",
+                    "preconditions": "Chưa đăng nhập",
+                    "test_data": "amount=100",
+                    "steps": "1. Mở trang",
+                    "expected_result": "Báo lỗi",
+                    "severity": "Critical",
+                    "automation_ready": "Yes",
+                    "requirement_ref": "PATH-01 / REQ-1",
+                    "path_ref": "PATH-01",
+                    "status": "Pending",
+                },
+                {
+                    "id": "TC-BIL-002",
+                    "module": "Billing",
+                    "name": "Từ chối khi số tiền bằng 0",
+                    "preconditions": "Đã đăng nhập",
+                    "test_data": "amount=0",
+                    "steps": "1. Nhập 0\n2. Bấm Thanh toán",
+                    "expected_result": "Báo lỗi số tiền không hợp lệ",
+                    "severity": "Major",
+                    "automation_ready": "Yes",
+                    "requirement_ref": "PATH-02 / REQ-1",
+                    "path_ref": "PATH-02",
+                    "status": "Pending",
+                },
+                {
+                    "id": "TC-BIL-003",
+                    "module": "Billing",
+                    "name": "Kiểm tra biên âm -1 (BVA)",
+                    "preconditions": "Đã đăng nhập",
+                    "test_data": "amount=-1",
+                    "steps": "1. Nhập -1\n2. Bấm Thanh toán",
+                    "expected_result": "Báo lỗi số tiền phải lớn hơn 0",
+                    "severity": "Major",
+                    "automation_ready": "Yes",
+                    "requirement_ref": "REQ-1",
+                    "layer": "black-box",
+                    "status": "Pending",
+                },
+            ],
+            "gaps": [],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    out_xlsx = rep_dir / "Billing-testcases.xlsx"
+    bad_exp = _run_ws_cli(
+        "export-testcases", str(bad_payload), str(out_xlsx),
+        "--verify-all", "--module-context", str(ctx_md), "--halt-gate2", "--compact",
+        cwd=ws,
+    )
+    assert bad_exp.returncode == 1
+    assert "jargon" in bad_exp.stdout.lower()
+
+    # 3. Clean payload passes verify-all, writes xlsx, and halts at WAITING_FOR_APPROVED_TESTCASES
+    good_payload = rep_dir / "good.json"
+    good_payload.write_text(
+        json.dumps({
+            "summary": {"module_name": "Billing"},
+            "requirements": ["REQ-1"],
+            "testcases": [
+                {
+                    "id": "TC-BIL-001",
+                    "module": "Billing",
+                    "name": "Thanh toán hợp lệ",
+                    "preconditions": "Đã đăng nhập",
+                    "test_data": "amount=100",
+                    "steps": "1. Nhập số tiền 100\n2. Bấm Thanh toán",
+                    "expected_result": "Hiển thị thành công",
+                    "severity": "Critical",
+                    "automation_ready": "Yes",
+                    "requirement_ref": "PATH-01 / REQ-1",
+                    "path_ref": "PATH-01",
+                    "status": "Pending",
+                },
+                {
+                    "id": "TC-BIL-002",
+                    "module": "Billing",
+                    "name": "Từ chối khi số tiền bằng 0",
+                    "preconditions": "Đã đăng nhập",
+                    "test_data": "amount=0",
+                    "steps": "1. Nhập 0\n2. Bấm Thanh toán",
+                    "expected_result": "Báo lỗi số tiền không hợp lệ",
+                    "severity": "Major",
+                    "automation_ready": "Yes",
+                    "requirement_ref": "PATH-02 / REQ-1",
+                    "path_ref": "PATH-02",
+                    "status": "Pending",
+                },
+                {
+                    "id": "TC-BIL-003",
+                    "module": "Billing",
+                    "name": "Kiểm tra biên âm -1 (BVA)",
+                    "preconditions": "Đã đăng nhập",
+                    "test_data": "amount=-1",
+                    "steps": "1. Nhập -1\n2. Bấm Thanh toán",
+                    "expected_result": "Báo lỗi số tiền phải lớn hơn 0",
+                    "severity": "Major",
+                    "automation_ready": "Yes",
+                    "requirement_ref": "REQ-1",
+                    "layer": "black-box",
+                    "status": "Pending",
+                },
+            ],
+            "gaps": [],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    ok_exp = _run_ws_cli(
+        "export-testcases", str(good_payload), str(out_xlsx),
+        "--verify-all", "--module-context", str(ctx_md), "--halt-gate2", "--compact",
+        cwd=ws,
+    )
+    assert ok_exp.returncode == 0, ok_exp.stdout + ok_exp.stderr
+    assert out_xlsx.is_file()
+    assert mgr.get_field("current_state") == "WAITING_FOR_APPROVED_TESTCASES"
+    assert "Verify=PASS" in ok_exp.stdout
+
+    # 4. read-approved --approve-and-transition requires token, then transitions atomically
+    ready_json = rep_dir / "approved-ready.json"
+    no_tok = _run_ws_cli(
+        "read-approved", str(out_xlsx), "--ready-only", "-o", str(ready_json),
+        "--compact", "--approve-and-transition", "--module", "Billing",
+        cwd=ws,
+    )
+    assert no_tok.returncode == 1
+
+    ok_ready = _run_ws_cli(
+        "read-approved", str(out_xlsx), "--ready-only", "-o", str(ready_json),
+        "--compact", "--approve-and-transition", "--module", "Billing",
+        "--approval-token", "human-ok-123",
+        cwd=ws,
+    )
+    assert ok_ready.returncode == 0, ok_ready.stdout + ok_ready.stderr
+    assert ready_json.is_file()
+    assert mgr.get_field("current_state") == "AUTOMATION_IMPLEMENTATION"
+    assert "[GATE-2 OK]" in ok_ready.stdout
+
+    # 5. Missing --module-context must print [ERROR] to stderr and exit 1
+    missing_ctx = _run_ws_cli(
+        "export-testcases", str(good_payload), str(out_xlsx),
+        "--verify-all", "--module-context", str(rep_dir / "nonexistent.md"), "--compact",
+        cwd=ws,
+    )
+    assert missing_ctx.returncode == 1
+    assert "[ERROR]" in missing_ctx.stderr
+    assert "nonexistent.md" in missing_ctx.stderr
+
+    # 6. read-approved --approve-and-transition without -o keeps stdout valid JSON
+    mgr_json = WorkflowStateManager(str(ws), module_name="BillingJson")
+    mgr_json.init_state("BillingJson", {"root": str(ws)}, execution_mode="standard")
+    mgr_json.transition("CONTEXT_DISCOVERY", "Step 1")
+    mgr_json.transition("GAP_ANALYSIS", "Step 2")
+    mgr_json.transition("RUNTIME_INVESTIGATION", "Step 3")
+    mgr_json.transition("TESTCASE_GENERATION", "Step 4")
+    mgr_json.transition("TESTCASE_REVIEW", "Step 5")
+    mgr_json.transition("WAITING_FOR_APPROVED_TESTCASES", "Gate 2")
+    json_stream = _run_ws_cli(
+        "read-approved", str(out_xlsx), "--ready-only", "--json", "--compact",
+        "--approve-and-transition", "--module", "BillingJson",
+        "--approval-token", "human-ok-456",
+        cwd=ws,
+    )
+    assert json_stream.returncode == 0, json_stream.stderr
+    assert "[GATE-2 OK]" in json_stream.stderr
+    parsed_stream = json.loads(json_stream.stdout)
+    assert parsed_stream["total_ready"] >= 1
+
+    # 7. register-guard accepts --evidence without a positional spec_path
+    reg_proc = _run_ws_cli(
+        "state", "register-guard", "GUARD-99", "JWT required",
+        "--evidence", "HTTP 401", "--module", "Billing",
+        cwd=ws,
+    )
+    assert reg_proc.returncode == 0, reg_proc.stdout + reg_proc.stderr
+    saved_guards = mgr.get_field("guards") or []
+    g99 = next(g for g in saved_guards if g.get("id") == "GUARD-99")
+    assert g99["spec_path"] == ""
+    assert g99["evidence"] == "HTTP 401"
+
+
+def test_preflight_decision_3c_git_pull_clean_vs_dirty(tmp_path):
+    """Decision 3C: preflight auto fast-forward pulls clean dual-root source_root and skips dirty tree."""
+    from scripts.codegraph_preflight import CodeGraphPreflight
+
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "--bare", str(origin)], capture_output=True, check=True)
+
+    dev_a = tmp_path / "dev-a"
+    subprocess.run(["git", "clone", str(origin), str(dev_a)], capture_output=True, check=True)
+    subprocess.run(["git", "config", "user.email", "qa@example.test"], cwd=str(dev_a), check=True)
+    subprocess.run(["git", "config", "user.name", "QA"], cwd=str(dev_a), check=True)
+    (dev_a / "package.json").write_text('{"name":"app"}\n', encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(dev_a), check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=str(dev_a), check=True)
+    subprocess.run(["git", "push", "-u", "origin", "HEAD"], cwd=str(dev_a), capture_output=True, check=True)
+
+    dev_b = tmp_path / "dev-b"
+    subprocess.run(["git", "clone", str(origin), str(dev_b)], capture_output=True, check=True)
+
+    # Push a new commit from dev_a
+    (dev_a / "feature.ts").write_text("export const v = 2;\n", encoding="utf-8")
+    subprocess.run(["git", "add", "feature.ts"], cwd=str(dev_a), check=True)
+    subprocess.run(["git", "commit", "-m", "feat"], cwd=str(dev_a), check=True)
+    subprocess.run(["git", "push"], cwd=str(dev_a), capture_output=True, check=True)
+
+    qa_dir = tmp_path / "qa-ws"
+    qa_dir.mkdir()
+    (qa_dir / "qa-workspace.json").write_text(
+        json.dumps({"version": 1, "source_root": str(dev_b), "qa_root": "."}),
+        encoding="utf-8",
+    )
+
+    pf = CodeGraphPreflight(dev_b)
+    pf.results["repo_valid"] = True
+    # Ensure dual-root config resolves from qa_dir
+    import os
+    old_cwd = Path.cwd()
+    try:
+        os.chdir(qa_dir)
+        # 1. Dirty worktree -> skipped safely
+        (dev_b / "uncommitted.txt").write_text("dirty\n", encoding="utf-8")
+        res_dirty = pf.sync_source_git_if_clean(auto_git_pull=True)
+        assert res_dirty["status"] == "dirty_skipped"
+        assert not (dev_b / "feature.ts").exists()
+
+        # 2. Clean worktree -> pulls ff-only and sets _force_resync
+        (dev_b / "uncommitted.txt").unlink()
+        res_clean = pf.sync_source_git_if_clean(auto_git_pull=True)
+        assert res_clean["status"].startswith("pulled:")
+        assert (dev_b / "feature.ts").exists()
+        assert pf._force_resync is True
+    finally:
+        os.chdir(old_cwd)
+
+    pf.results["status"] = "READY"
+    pf.results["node_count"] = 123
+    compact_out = pf.format_compact_report()
+    assert compact_out.startswith("[PREFLIGHT] status=READY nodes=123")

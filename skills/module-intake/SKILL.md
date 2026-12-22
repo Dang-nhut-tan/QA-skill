@@ -15,10 +15,10 @@ description: Intakes QA requests, runs CodeGraph preflight, checks env without s
    * Identify module name (record assumptions if ambiguous without blocking).
    * Convert binary specs (`.pdf`, `.xlsx`, `.docx`, `.pptx`) offline via `markitdown "<input>" -o "<output>.md"` (fallback to `pypdf`/`docx2txt` or plain text if unavailable). If > 2,000 tokens, chunk to only the target module's sections; compute SHA-256 hashes for traceability.
 2. **Repo & CodeGraph Preflight:**
-   * Inspect project stack and run `qa-agent preflight "<repo_path>"` (5-point check: CLI, repo markers, `.codegraph/codegraph.db`, SQLite integrity, index freshness).
+   * Inspect project stack and run `qa-agent preflight "<repo_path>" --compact` (5-point check + auto `git pull --ff-only` when dual-root `source_root` is clean + CodeGraph sync).
    * Proceed on `READY` (or dual-root degraded AST mode with warning); halt with remediation on `BLOCKED`.
 3. **Environment & Zero-Plaintext-Secret Check:**
-   * Inspect `.env` / `.env.local` for non-sensitive metadata (`base_url`, `auth_method`, `has_admin_portal`). NEVER persist plaintext passwords/tokens in `.qa-state*.json`; ask the user ONLY for `BASE_URL`/`STAGING_URL`, `TEST_USER`, `TEST_PASSWORD` in gitignored `.env.local` (via `qa-agent workspace set-env`), and auto-detect/fill `API_BASE_URL` & `AUTH_LOGIN_PATH` from `source_root`.
+   * Inspect `.env.example` for key names ONLY — **do NOT `read_file` or print `.env` / `.env.local`** (blocked post-init by `pre-read-guard` / `pre-command-guard`). Rely on `qa-agent state init` (auto-detects non-secret `BASE_URL`/`STAGING_URL`), NEVER persist plaintext passwords/tokens in `.qa-state*.json`, ask the user ONLY for `BASE_URL`/`STAGING_URL`, `TEST_USER`, `TEST_PASSWORD` in gitignored `.env.local` (via `qa-agent workspace set-env`), and auto-detect/fill `API_BASE_URL` & `AUTH_LOGIN_PATH` from `source_root`.
 4. **Industry Benchmark & Architecture Cache (Run-Once):**
    * **Mode Exemption:** SKIP completely in **`quick` mode**. In **`standard` mode**, MAY skip for simple internal CRUD screens without payments, RBAC, file uploads, external integrations, or multi-step flows. Mandatory for **`critical`** and complex `standard` workflows.
    * **Cache Check:** Check workspace root for `industry-benchmark-flows.md` (or `system-architecture-flows.md`):
