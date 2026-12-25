@@ -535,7 +535,8 @@ def validate_greybox_path_coverage(
             "message": (
                 f"Grey-Box superset rule violated: total_unique_testcases ({total_unique_testcases}) "
                 f"must be strictly greater than white_box_baseline_count ({white_box_baseline_count}). "
-                "Add distinct Black-Box test cases (BVA, EP, Decision Table, Negative) to catch missing validations."
+                "Add distinct Black-Box test cases (BVA, EP, Decision Table, Negative) and set "
+                '"layer": "black-box" or "technique": "BVA"|"EP"|"DECISION_TABLE"|"STATE_TRANSITION"|"ERROR_GUESSING" on Black-Box testcases.'
             ),
         })
 
@@ -548,7 +549,8 @@ def validate_greybox_path_coverage(
             "severity": "BLOCK",
             "message": (
                 "No Black-Box test cases detected (EP, BVA, Decision Table, State Transition, Negative). "
-                "Grey-Box testing requires both White-Box independent paths and Black-Box techniques."
+                "Grey-Box testing requires both White-Box independent paths and Black-Box techniques. "
+                'Set "layer": "black-box" or "technique": "BVA"|"EP"|"DECISION_TABLE"|"STATE_TRANSITION"|"ERROR_GUESSING" on Black-Box testcases.'
             ),
         })
 

@@ -9,12 +9,16 @@
 ![Architecture: 9/9 Validated](https://img.shields.io/badge/Architecture-9%2F9_VALIDATED-0D9488?style=for-the-badge)
 
 **Trợ lý AI kiểm thử phần mềm chạy trực tiếp trên Google Antigravity.**  
-*Đọc thẳng mã nguồn → Tự chạy thử trên trình duyệt & API → Xuất file Excel tiếng Việt để bạn duyệt → Chỉ viết code Playwright khi bạn gật đầu.*
+*Tư duy như một người QA thực thụ: **Đọc tài liệu & hiểu nghiệp vụ trước** → Đối chiếu mã nguồn → Tự chạy thử trên trình duyệt & API để chứng minh lỗi → Xuất Excel tiếng Việt để bạn duyệt → Chỉ viết code Playwright khi bạn gật đầu.*
 
 </div>
 
+> [!NOTE]
+> **Triết lý cốt lõi — Tư duy như một QA Engineer thực thụ:**  
+> Thay vì lao vào bấm thử mù quáng hay sinh test case máy móc, **QA Skill luôn bắt đầu bằng việc đọc tài liệu trước** (spec `.md`/`.docx`/`.pdf`/`.xlsx`, luồng chuẩn ngành & kiến trúc hệ thống). Sau khi nắm rõ *tính năng này dùng để làm gì, ai dùng, quy tắc nghiệp vụ ra sao*, AI mới đọc mã nguồn (CodeGraph AST), rà soát lỗ hổng bằng `qa-agent scan-bugs`, kiểm chứng thực tế trên UI/API (phân biệt rõ **chốt bảo vệ đúng** `GUARD-xxx` vs **lỗi thật** `GAP-xxx`), rồi mới thiết kế test case ISTQB.
+
 > [!IMPORTANT]
-> Plugin này được thiết kế **riêng cho Google Antigravity** (`11` Skills, Subagent `api-investigator`, Hooks `SessionStart` / `PreToolUse` và CLI toàn cục `qa-agent`). Bạn chỉ cần cài **1 lần duy nhất** trên máy, **không cần copy `scripts/` vào từng dự án**.
+> Plugin này được thiết kế **riêng cho Google Antigravity** (`11` Skills, Subagent `api-investigator`, Hooks `SessionStart` / `PreToolUse` / `PostToolUse` / `Stop` và CLI toàn cục `qa-agent`). Bạn chỉ cần cài **1 lần duy nhất** trên máy, **không cần copy `scripts/` vào từng dự án**.
 
 ---
 
@@ -129,9 +133,9 @@ Khi bạn chạy chế độ **`standard`** hoặc **`critical`**, hệ thống 
 ```mermaid
 flowchart TD
     START(["🚀 Bạn nhắn tính năng cần test"])
-    B0["Bước 0 · Tiếp nhận spec, kiểm tra môi trường & chuẩn ngành"]
-    B1["Bước 1 · Đọc code AST & vẽ sơ đồ luồng tiếng Việt dễ hiểu"]
-    B2["Bước 2 · Soi lỗ hổng & phân biệt Chốt đúng (GUARD) vs Lỗi nghi ngờ (GAP)"]
+    B0["Bước 0 · Đọc tài liệu / spec trước, hiểu nghiệp vụ, chuẩn ngành & môi trường"]
+    B1["Bước 1 · Đối chiếu code AST & vẽ sơ đồ luồng tiếng Việt dễ hiểu"]
+    B2["Bước 2 · Quét hotspot (scan-bugs) & phân biệt Chốt đúng (GUARD) vs Lỗi nghi ngờ (GAP)"]
     C1{"🟡 Chốt 1 (Tùy chọn)\nNghiệp vụ có mâu thuẫn?"}
     H1["💬 Bạn / BA chốt lại yêu cầu"]
     B3["Bước 3 · AI tự chạy thử trên trình duyệt & API\nChụp 2–3 ảnh khoanh đỏ nhúng vào báo cáo lỗi"]
@@ -139,7 +143,7 @@ flowchart TD
     B5["Bước 5 · Kiểm tra phủ 100% & xuất file Excel tiếng Việt"]
     C2{"🔴 CHỐT 2 (BẮT BUỘC DỪNG)\nBạn mở file Excel để duyệt"}
     DONE_M(["📋 Xong! Bạn dùng Excel để test tay"])
-    B6["Bước 6 · Viết code Playwright POM + chạy Quality Gate 18 luật"]
+    B6["Bước 6 · Viết code Playwright POM + chạy Quality Gate 21 luật & tsc"]
     B7["Bước 7 · Chạy thử Playwright, tự sửa tối đa 2 vòng & tổng kết"]
     DONE_A(["🎉 Bàn giao bộ Automation hoàn chỉnh"])
 
@@ -190,10 +194,10 @@ Sau một chu trình kiểm thử, thư mục làm việc (`qa_root`) sẽ có g
 3. **Không báo ảo & không bỏ qua chạy thật:**
    - Ở Bước 3 (`standard`/`critical`), AI bắt buộc phải chạy thật để xác minh lỗi, không được đoán suông.
    - Không bao giờ báo test `PASS` nếu lệnh CLI không trả về exit code `0`.
-4. **Quality Gate 18 luật tự động (`qa-agent quality-gate`):** Tự động chặn trước khi bàn giao hoặc commit:
-   - **Playwright (`PW-001` → `PW-006`):** Cấm `waitForTimeout()`, `networkidle`, thiếu `await`, `test.only()`, thiếu mã `TC-xxx`, và tùy chọn cấm comment `PW-006` (`--no-comments`).
-   - **Bảo mật (`SEC-001`, `SEC-002`):** Cấm hardcode mật khẩu/API key và cấm in token chưa che (`***REDACTED***`) — **không thể tắt**.
-   - **Python & Kiến trúc (`PY-001..003`, `ARCH-001..002`, `QA-001..005`):** Chặn `except: pass`, `eval/exec`, sửa trạng thái hoàn thành giả, hoặc vượt chốt duyệt Excel.
+4. **Quality Gate 21 luật tự động (`qa-agent quality-gate`):** Tự động chặn trước khi bàn giao hoặc commit:
+   - **Playwright (`PW-001` → `PW-007`):** Cấm `waitForTimeout()`, `networkidle`, thiếu `await`, `test.only()`, thiếu mã `TC-xxx`, tùy chọn cấm comment `PW-006` (`--no-comments`), và cấm locator theo vị trí `.first()`/`.last()`/`.nth()` (`PW-007`).
+   - **Bảo mật (`SEC-001` → `SEC-003` + `pre-read-guard`):** Cấm hardcode mật khẩu/API key, cấm in token chưa che (`***REDACTED***`), chặn commit file `.env*`/`playwright/.auth/`, và chặn AI đọc `.env*` sau khi `init` — **không thể tắt**.
+   - **Python, TypeScript & Kiến trúc (`PY-001..003`, `ARCH-001..002`, `QA-001..006`, `tsc --noEmit`):** Chặn `except: pass`, `eval/exec`, sửa trạng thái hoàn thành giả, hoặc vượt chốt duyệt Excel.
 
 ---
 
@@ -214,14 +218,20 @@ qa-agent workspace show
 # Kiểm tra trạng thái quy trình đang làm dở (in thẻ khôi phục 7 dòng)
 qa-agent state validate
 
+# Preflight + khởi tạo module + check cache benchmark trong 1 lệnh
+qa-agent preflight . --init-module Order --mode standard --compact
+
+# Quét tĩnh các mẫu lỗi phổ biến (BUG-PAT-01..10, 0 LLM token)
+qa-agent scan-bugs src/order/ --compact
+
 # Chạy soát lỗi nhanh 1 file/module (quick mode)
 qa-agent quick-audit --module Order --target src/order.ts --compact
 
-# Kiểm tra chất lượng code test (18 luật)
+# Kiểm tra chất lượng code test (21 luật)
 qa-agent quality-gate --compact tests/
 
 # Kiểm tra 100% ảnh nhúng trong báo cáo lỗi tồn tại trên đĩa
-qa-agent verify-images order-gaps.md
+qa-agent verify-images order-gaps.md --compact
 
 # Xem danh sách bài học đã lưu của hệ thống & dự án
 qa-agent learn list

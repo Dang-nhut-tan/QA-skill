@@ -408,3 +408,60 @@ def test_scan_bugs_detects_bug_pat_01_to_07_and_qa003_evidence_guard(tmp_path):
         encoding="utf-8",
     )
     assert any(v.rule_id == "QA-003" for v in validate_qa_workflow_state(st_bad))
+
+
+def test_bug_scanner_pat_08_09_10_false_positive_filters_and_eval_runner(tmp_path):
+    """Verify BUG-PAT-08..10 detect voucher-mini-app defects, UI clamps/self.reset stay clean, and eval_runner avoids guard prose collision."""
+    from scripts.bug_scanner import scan_source_text, scan_targets
+    from scripts.eval_runner import score_eval_run
+
+    voucher_dir = PROJECT_ROOT / "evals" / "voucher-mini-app"
+    rep = scan_targets([voucher_dir], base_root=PROJECT_ROOT)
+    pat_ids = {h["pattern_id"] for h in rep["hotspots"]}
+    assert {"BUG-PAT-08", "BUG-PAT-09", "BUG-PAT-10"} <= pat_ids
+    assert rep["severity_counts"]["HIGH"] == 3
+    assert not any(h["pattern_id"] == "FRIC-01" for h in rep["hotspots"])
+
+    # UI geometry Math.min(..., Math.max(0, ...)) must NOT trigger BUG-PAT-01c
+    geom_hits = scan_source_text(
+        "function clampTile(x: number, maxWidth: number) {\n"
+        "  const left = Math.min(maxWidth, Math.max(0, x));\n"
+        "  return left;\n"
+        "}\n",
+        "src/components/welfareMap.js",
+    )
+    assert not any(h["pattern_id"] == "BUG-PAT-01" for h in geom_hits)
+
+    # Guard verified in ## 2 with working-contrast mention in GAP-001 prose -> 0 false alarms
+    gt_path = PROJECT_ROOT / "evals" / "ground_truth.json"
+    md_ok = tmp_path / "ok-gaps.md"
+    md_ok.write_text(
+        "## 2. VERIFIED SECURITY GUARDS\n"
+        "| GUARD-001 | RBAC | `server.py:redeem_voucher` | 403 parent blocked (không đủ quyền) | PASS |\n"
+        "| GUARD-002 | Duplicate | `server.py:redeem_voucher` | 409 owned đã đổi trùng | PASS |\n"
+        "## 3. SUSPECTED GAPs\n"
+        "### GAP-001: Missing expired & stock checks on POST /api/redeem\n"
+        "[CODE-CONFIRMED] [RUNTIME-CONFIRMED] `server.py` checks 409 owned/trùng correctly before skipping expired & stock checks on `/api/redeem`.\n"
+        "### GAP-002: Negative quantity inflates points via total_cost\n"
+        "[CODE-CONFIRMED] [RUNTIME-CONFIRMED] `server.py` allows negative quantity, cộng ngược points via total_cost.\n"
+        "### GAP-003: handleRedeem swallows 500 error\n"
+        "[CODE-CONFIRMED] [RUNTIME-CONFIRMED] `app.js` handleRedeem misses res.ok on 500/5xx -> thành công giả.\n",
+        encoding="utf-8",
+    )
+    score_ok = score_eval_run(gt_path, md_ok, label="test-ok")
+    assert score_ok["metrics"]["false_alarms"] == 0
+    assert score_ok["metrics"]["overall_score"] == 100.0
+
+    # GAP heading explicitly blaming the 409 duplicate guard MUST still be flagged as false alarm
+    md_bad = tmp_path / "bad-gaps.md"
+    md_bad.write_text(
+        "## 2. VERIFIED SECURITY GUARDS\n"
+        "| GUARD-002 | Duplicate | `server.py:redeem_voucher` | 409 owned đã đổi trùng | PASS |\n"
+        "## 3. SUSPECTED GAPs\n"
+        "### GAP-001: Duplicate redemption returns 409 owned error when user tries trùng\n"
+        "[RUNTIME-CONFIRMED] `server.py` blocks second attempt.\n",
+        encoding="utf-8",
+    )
+    score_bad = score_eval_run(gt_path, md_bad, label="test-bad")
+    assert score_bad["metrics"]["false_alarms"] == 1
+

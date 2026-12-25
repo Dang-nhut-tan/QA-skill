@@ -466,10 +466,16 @@ class CodeGraphPreflight:
 
     def format_compact_report(self) -> str:
         r = self.results
-        lines = [
+        summary = (
             f"[PREFLIGHT] status={r['status']} nodes={r.get('node_count', 0)} "
             f"git={r.get('git_sync', 'local')} repo={self.repo_path}"
-        ]
+        )
+        intake = r.get("intake")
+        if isinstance(intake, dict):
+            summary += f" | state={intake.get('state', 'INITIALIZED')} benchmark={intake.get('benchmark_cache', 'MISS')}"
+            if "hotspots" in intake:
+                summary += f" hotspots={intake['hotspots']}(HIGH={intake.get('high_hotspots', 0)})"
+        lines = [summary]
         if r["status"] != "READY" and r.get("diagnostics"):
             lines.append("Diagnostics: " + " | ".join(str(d) for d in r["diagnostics"][:3]))
         return "\n".join(lines)
@@ -513,6 +519,9 @@ if __name__ == "__main__":
     parser.add_argument("--no-init", action="store_true", help="Do not auto-initialize if database is missing")
     parser.add_argument("--no-sync", action="store_true", help="Do not auto-sync if database is outdated")
     parser.add_argument("--no-git-pull", action="store_true", help="Skip automatic git pull --ff-only on clean dual-root source_root")
+    parser.add_argument("--init-module", default=None, help="Optionally initialize .qa-state-<module>.json and check benchmark cache in one turn")
+    parser.add_argument("--mode", default="standard", choices=["quick", "standard", "critical"], help="Workflow execution mode for --init-module (default: standard)")
+    parser.add_argument("--scan-target", default=None, help="Optional relative or absolute source path to pre-scan with scan-bugs during --init-module")
     parser.add_argument("--json", action="store_true", help="Output raw JSON result")
     parser.add_argument("--compact", "-c", action="store_true", help="Emit concise 1-line summary (or minified JSON with --json)")
 
@@ -524,6 +533,32 @@ if __name__ == "__main__":
         auto_sync=not args.no_sync,
         auto_git_pull=not args.no_git_pull,
     )
+
+    if args.init_module and res["status"] in ("READY", "FALLBACK_AST_ONLY"):
+        from scripts.state_manager import WorkflowStateManager
+        mgr = WorkflowStateManager(module_name=args.init_module)
+        mgr.init_state(
+            args.init_module,
+            {"cwd": str(Path.cwd()), "repo": str(target_repo)},
+            execution_mode=args.mode,
+        )
+        bm_status = "HIT" if (Path.cwd() / "industry-benchmark-flows.md").is_file() else "MISS"
+        intake_info: Dict[str, Any] = {
+            "module": args.init_module,
+            "mode": args.mode,
+            "state": "INITIALIZED",
+            "benchmark_cache": bm_status,
+        }
+        if args.scan_target:
+            from scripts.bug_scanner import scan_targets
+            scan_cand = Path(args.scan_target)
+            if not scan_cand.is_absolute():
+                cwd_cand = (Path.cwd() / scan_cand).resolve()
+                scan_cand = cwd_cand if cwd_cand.exists() else (target_repo / scan_cand).resolve()
+            scan_rep = scan_targets([scan_cand], base_root=target_repo)
+            intake_info["hotspots"] = scan_rep["total_hotspots"]
+            intake_info["high_hotspots"] = scan_rep["severity_counts"]["HIGH"]
+        res["intake"] = intake_info
 
     if args.json:
         if args.compact:

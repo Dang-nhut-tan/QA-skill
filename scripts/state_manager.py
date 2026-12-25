@@ -1087,6 +1087,9 @@ if __name__ == "__main__":
         sys.exit(1)
 
     cmd = clean_args[0].lower()
+    if cmd in ("-h", "--help", "help"):
+        print("Usage: qa-agent state <init|status|get|approve|transition|set-field|set-artifact|register-guard|step-complete|validate> [options] [--module <mod>]")
+        sys.exit(0)
     mgr = WorkflowStateManager(module_name=module_arg)
 
     if cmd == "init":

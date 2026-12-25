@@ -610,3 +610,77 @@ def test_preflight_decision_3c_git_pull_clean_vs_dirty(tmp_path):
     pf.results["node_count"] = 123
     compact_out = pf.format_compact_report()
     assert compact_out.startswith("[PREFLIGHT] status=READY nodes=123")
+
+
+def test_schema_blackbox_hint_preflight_init_verify_compact_and_help(tmp_path):
+    """Verify export schema teaches black-box tagging, GATE_4 hint is explicit, and CLI compact/help flags exit 0."""
+    from scripts.path_coverage_validator import validate_greybox_path_coverage
+
+    # 1. export-testcases --schema --compact includes black-box example and omits question_for_ba
+    schema_res = _run_cli("export-testcases", "--schema", "--compact")
+    assert schema_res.returncode == 0
+    assert "question_for_ba" not in schema_res.stdout
+    schema_obj = json.loads(schema_res.stdout)
+    assert any(tc.get("layer") == "black-box" for tc in schema_obj["testcases"])
+
+    # 2. GATE_4_BLACKBOX_CONTRIBUTION message names exact JSON field hint
+    md = "```mermaid\nflowchart TD\nA([Start]) --> B{Check}\nB -->|Yes| C([End])\nB -->|No| D([Err])\n```\n"
+    cov = validate_greybox_path_coverage(
+        md,
+        {"testcases": [{"id": "TC-1", "path_ref": "PATH-01", "steps": "1. A", "expected_result": "B"}]},
+    )
+    g4 = [v for v in cov["violations"] if v.get("gate") == "GATE_4_BLACKBOX_CONTRIBUTION"]
+    assert g4 and '"layer": "black-box"' in g4[0]["message"]
+
+    # 3. cli --help --compact and state --help exit 0
+    cli_help = _run_cli("--help", "--compact")
+    assert cli_help.returncode == 0
+    assert len(cli_help.stdout.strip().splitlines()) == 1
+    assert "qa-agent subcommands:" in cli_help.stdout
+
+    state_help = _run_cli("state", "--help")
+    assert state_help.returncode == 0
+    assert "Usage: qa-agent state" in state_help.stdout
+
+    # 4. verify-images --compact exits 0 with 1 line
+    img_dir = tmp_path / "evidence"
+    img_dir.mkdir()
+    (img_dir / "proof.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    rep_md = tmp_path / "mod-gaps.md"
+    rep_md.write_text("![Proof](evidence/proof.png)\n", encoding="utf-8")
+    vi_res = _run_cli("verify-images", str(rep_md), "--compact")
+    assert vi_res.returncode == 0
+    assert len(vi_res.stdout.strip().splitlines()) == 1
+    assert "[OK] verify-images: 1 valid" in vi_res.stdout
+
+    # 5. preflight --init-module initializes state & benchmark cache in one call
+    src_repo = tmp_path / "src"
+    src_repo.mkdir()
+    (src_repo / "app.js").write_text("export function ok() { return 1; }\n", encoding="utf-8")
+    qa_ws = tmp_path / "qa"
+    qa_ws.mkdir()
+    (qa_ws / "qa-workspace.json").write_text(
+        json.dumps({"version": 1, "source_root": str(src_repo), "qa_root": "."}),
+        encoding="utf-8",
+    )
+    pf_res = subprocess.run(
+        [
+            sys.executable, "-B", str(PROJECT_ROOT / "scripts" / "cli.py"),
+            "preflight", str(src_repo),
+            "--init-module", "Voucher",
+            "--mode", "standard",
+            "--scan-target", str(src_repo),
+            "--no-git-pull",
+            "--compact",
+        ],
+        cwd=str(qa_ws),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert pf_res.returncode == 0
+    assert "state=INITIALIZED" in pf_res.stdout
+    assert "benchmark=MISS" in pf_res.stdout
+    assert "hotspots=0(HIGH=0)" in pf_res.stdout
+    assert (qa_ws / ".qa-state-voucher.json").is_file()
+
