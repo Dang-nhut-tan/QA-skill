@@ -92,6 +92,37 @@ _FIND_ASSIGN_RE = re.compile(
 _FORM_RESET_RE = re.compile(r"\b(?:form\.reset\s*\(|reset\s*\(\s*\))")
 _DRAFT_PERSIST_RE = re.compile(r"\b(?:localStorage|sessionStorage|draft|autoSave)\b", re.IGNORECASE)
 _EMPTY_CATCH_RE = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}")
+_UI_GEOMETRY_HINT_RE = re.compile(
+    r"\b(?:Math\.min\s*\(|left|top|right|bottom|width|height|offset[XY]?|scroll[XY]?|tile|zoom|canvas|frame(?:Left|Top)?|badge|rect|px)\b",
+    re.IGNORECASE,
+)
+
+# BUG-PAT-08: Partial 4xx HTTP error check without !res.ok or 5xx guard before success UI path
+_PARTIAL_4XX_RE = re.compile(
+    r"(?:\b(?:res|response)\.status\s*>=\s*400\s*&&\s*(?:res|response)\.status\s*<\s*500\b|\b400\s*<=\s*(?:res|response)\.status\s*<\s*500\b)"
+)
+_FULL_HTTP_OK_GUARD_RE = re.compile(
+    r"(?:!\s*(?:res|response)\.ok\b|\b(?:res|response)\.status\s*>=\s*500\b|\b(?:res|response)\.status\s*>\s*399\b|\b(?:res|response)\.status\s*>=\s*400\b(?!\s*&&))"
+)
+_SUCCESS_UI_RE = re.compile(r"""(?:['"]success['"]|\btoast\.success\b|\bshowBanner\s*\(\s*['"]success['"])""")
+
+# BUG-PAT-09: Unchecked negative/zero quantity arithmetic & unit-vs-total balance asymmetry
+_QTY_ARITH_RE = re.compile(r"(?:\*\s*(?:quantity|qty)\b|-=\s*(?:quantity|qty|total_cost|totalCost)\b)")
+_QTY_POS_GUARD_RE = re.compile(
+    r"(?:\b(?:quantity|qty)\s*(?:<=|<|>=|>)\s*[01]\b|\bMath\.max\s*\(\s*1\b|\bmin\s*=\s*1\b|\bgt\s*=\s*0\b|\bge\s*=\s*1\b|\bpositive\s*\(\s*\))"
+)
+_UNIT_BALANCE_CMP_RE = re.compile(
+    r"""(?:\[["'](?:points|balance)["']\]|\.(?:points|balance))\s*<\s*[A-Za-z_$]\w*(?:\[["'](?:cost|price)["']\]|\.(?:cost|price))"""
+)
+
+# BUG-PAT-10: Stock/quota decrement without pre-mutation floor or expiry guard
+_STOCK_DECREMENT_RE = re.compile(
+    r"""(?:\[["'](?:stock|quota|inventory)["']\]|\.(?:stock|quota|inventory))\s*-="""
+)
+_STOCK_FLOOR_GUARD_RE = re.compile(
+    r"""(?:\[["'](?:stock|quota|inventory)["']\]|\.(?:stock|quota|inventory))\s*(?:<=|<)"""
+)
+_EXPIRY_FIELD_RE = re.compile(r"""(?:["']expired["']|\.expired\b|\bexpiresAt\b|\bexpires_at\b)""")
 
 
 def _excerpt(line: str, max_len: int = 90) -> str:
@@ -179,6 +210,9 @@ def scan_source_text(source: str, file_label: str) -> List[Dict[str, Any]]:
         ctx_start = max(0, ln - 8)
         ctx_end = min(len(cleaned_lines), ln + 4)
         ctx_block = "\n".join(cleaned_lines[ctx_start:ctx_end])
+        expr_block = "\n".join(raw_lines[max(0, ln - 2) : min(len(raw_lines), ln + 1)])
+        if _UI_GEOMETRY_HINT_RE.search(expr_block):
+            continue
         if (in_api_file or _NUMERIC_FN_HINT_RE.search(ctx_block)) and not _ERROR_GUARD_HINT_RE.search(ctx_block):
             _add_finding(
                 findings, seen, "BUG-PAT-01", "HIGH", norm_label, ln,
@@ -325,10 +359,65 @@ def scan_source_text(source: str, file_label: str) -> List[Dict[str, Any]]:
                 raw_lines[ln - 1],
             )
 
-    # FRIC-01: Form reset without persistence/draft guard
-    if not _DRAFT_PERSIST_RE.search(cleaned_text):
+    # BUG-PAT-08: Partial 4xx HTTP error check without !res.ok or 5xx guard before success UI path
+    for m in _PARTIAL_4XX_RE.finditer(cleaned_text):
+        ln = _line_for_offset(cleaned_text, m.start())
+        tail_block = "\n".join(cleaned_lines[ln - 1 : min(len(cleaned_lines), ln + 15)])
+        tail_after = "\n".join(cleaned_lines[ln : min(len(cleaned_lines), ln + 15)])
+        if _SUCCESS_UI_RE.search(tail_block) and not _FULL_HTTP_OK_GUARD_RE.search(tail_after):
+            _add_finding(
+                findings, seen, "BUG-PAT-08", "HIGH", norm_label, ln,
+                "HTTP handler checks only 4xx status without !res.ok or 5xx guard before success UI path",
+                raw_lines[ln - 1],
+            )
+
+    # BUG-PAT-09: Unchecked negative/zero quantity arithmetic & unit-vs-total balance asymmetry
+    _pat09_reported_lines: List[int] = []
+    for m in _UNIT_BALANCE_CMP_RE.finditer(cleaned_text):
+        ln = _line_for_offset(cleaned_text, m.start())
+        tail_block = "\n".join(cleaned_lines[ln : min(len(cleaned_lines), ln + 12)])
+        if re.search(r"\*\s*(?:quantity|qty)\b", tail_block) and "-=" in tail_block:
+            _pat09_reported_lines.append(ln)
+            _add_finding(
+                findings, seen, "BUG-PAT-09", "HIGH", norm_label, ln,
+                "Quantity/amount arithmetic or unit-vs-total balance check lacks >= 1 and total-cost guard",
+                raw_lines[ln - 1],
+            )
+    if not _pat09_reported_lines:
+        for m in _QTY_ARITH_RE.finditer(cleaned_text):
+            ln = _line_for_offset(cleaned_text, m.start())
+            win_block = "\n".join(cleaned_lines[max(0, ln - 25) : min(len(cleaned_lines), ln + 5)])
+            if not _QTY_POS_GUARD_RE.search(win_block):
+                _pat09_reported_lines.append(ln)
+                _add_finding(
+                    findings, seen, "BUG-PAT-09", "HIGH", norm_label, ln,
+                    "Quantity/amount arithmetic or unit-vs-total balance check lacks >= 1 and total-cost guard",
+                    raw_lines[ln - 1],
+                )
+                break
+
+    # BUG-PAT-10: Stock/quota decrement without pre-mutation floor or expiry guard
+    file_has_expiry = bool(_EXPIRY_FIELD_RE.search(cleaned_text))
+    for m in _STOCK_DECREMENT_RE.finditer(cleaned_text):
+        ln = _line_for_offset(cleaned_text, m.start())
+        pre_block = "\n".join(cleaned_lines[max(0, ln - 30) : ln])
+        missing_floor = not _STOCK_FLOOR_GUARD_RE.search(pre_block)
+        missing_expiry = file_has_expiry and not _EXPIRY_FIELD_RE.search(pre_block)
+        if missing_floor or missing_expiry:
+            _add_finding(
+                findings, seen, "BUG-PAT-10", "HIGH", norm_label, ln,
+                "Inventory/stock decrement lacks pre-mutation stock floor or expiry check on server",
+                raw_lines[ln - 1],
+            )
+
+    # FRIC-01: Form reset without persistence/draft guard (frontend UI files or explicit form.reset only)
+    is_frontend_ui = not is_python and (
+        norm_label.lower().endswith((".jsx", ".tsx", ".vue"))
+        or bool(re.search(r"\bform\.reset\s*\(", cleaned_text))
+    )
+    if is_frontend_ui and not _DRAFT_PERSIST_RE.search(cleaned_text):
         m_reset = _FORM_RESET_RE.search(cleaned_text)
-        if m_reset:
+        if m_reset and not re.search(r"\b(?:self|store)\.reset\s*\(", raw_lines[_line_for_offset(cleaned_text, m_reset.start()) - 1]):
             ln = _line_for_offset(cleaned_text, m_reset.start())
             _add_finding(
                 findings, seen, "FRIC-01", "LOW", norm_label, ln,

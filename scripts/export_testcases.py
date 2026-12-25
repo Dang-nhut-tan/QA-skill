@@ -560,6 +560,23 @@ def print_export_schema(compact: bool = False):
                 "path_ref": "PATH-01",
                 "notes": "Luồng chính hợp lệ",
                 "status": "Pending"
+            },
+            {
+                "id": "TC-AUTH-002",
+                "module": "Đăng nhập",
+                "name": "Từ chối đăng nhập khi bỏ trống mật khẩu",
+                "preconditions": "Đang ở màn hình Đăng nhập",
+                "test_data": "Email: user@example.test | Mật khẩu: (trống)",
+                "steps": "1. Nhập email\n2. Để trống mật khẩu và bấm Đăng nhập",
+                "expected_result": "Hiển thị cảnh báo yêu cầu nhập mật khẩu",
+                "severity": "Major",
+                "automation_ready": "Yes",
+                "automation_blocker": "",
+                "requirement_ref": "REQ-AUTH-01",
+                "layer": "black-box",
+                "technique": "BVA",
+                "notes": "Kiểm tra biên trống bằng kỹ thuật hộp đen",
+                "status": "Pending"
             }
         ],
         "gaps": [

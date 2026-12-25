@@ -87,6 +87,18 @@ def _is_rolled_back_entry(entry_text: str) -> bool:
     return "[rolled back" in low or "false alarm" in low or "status: pass (guard)" in low
 
 
+def _entry_claims_guard_as_defect(entry_text: str, guard: Dict[str, Any]) -> bool:
+    """Return True only when an entry's heading or GAP/BUG table row directly flags the guard."""
+    lines = [ln.strip() for ln in entry_text.splitlines() if ln.strip()]
+    if not lines:
+        return False
+    target_lines: List[str] = [lines[0]]
+    for ln in lines[1:]:
+        if ln.startswith("|") and re.search(r"\b(?:gap|bug)[-\s]?\d+\b", ln, re.IGNORECASE):
+            target_lines.append(ln)
+    return _matches_item("\n".join(target_lines), guard)
+
+
 def _has_code_grounding(entry_text: str, anchors: List[str]) -> bool:
     low = entry_text.lower()
     has_tag = "[code-confirmed]" in low or "[runtime-confirmed]" in low
@@ -188,7 +200,13 @@ def score_eval_run(
     guards_verified = 0
     for guard in expected_guards:
         in_guards = _matches_item(guards_text, guard)
-        false_alarm_entry = next((e for e in gap_entries if _matches_item(e, guard)), None)
+        if in_guards:
+            false_alarm_entry = next(
+                (e for e in gap_entries if _entry_claims_guard_as_defect(e, guard)),
+                None,
+            )
+        else:
+            false_alarm_entry = next((e for e in gap_entries if _matches_item(e, guard)), None)
         is_false_alarm = false_alarm_entry is not None
         if in_guards:
             guards_verified += 1

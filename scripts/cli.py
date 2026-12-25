@@ -92,6 +92,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     """Dispatch `qa-agent <subcommand>` while preserving the caller's working directory."""
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help", "help"):
+        if "--compact" in args or "-c" in args:
+            print(f"qa-agent subcommands: {', '.join([*SUBCOMMANDS.keys(), 'path'])}")
+            return 0
         _print_help()
         return 0
 

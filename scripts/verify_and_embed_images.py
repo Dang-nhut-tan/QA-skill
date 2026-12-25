@@ -129,23 +129,31 @@ if __name__ == "__main__":
     parser.add_argument("report", help="Path to <module>-gaps.md file")
     parser.add_argument("--root", help="Project root directory (defaults to report parent)")
     parser.add_argument("--no-fix", action="store_true", help="Do not inject fallback clickable links")
+    parser.add_argument("--compact", "-c", action="store_true", help="Emit single-line summary output")
 
     args = parser.parse_args()
     rep_p = Path(args.report).resolve()
     root_p = Path(args.root).resolve() if args.root else rep_p.parent
 
     res = verify_and_fix_report_images(rep_p, root_p, auto_fix_links=not args.no_fix)
-    
+
     if not res["success"]:
+        missing_imgs = res.get("missing_images", [])
+        if args.compact:
+            detail = res.get("error") or f"{len(missing_imgs)} missing in {rep_p.name}"
+            print(f"[FAIL] verify-images: {detail}", file=sys.stderr)
+            sys.exit(1)
         if res.get("error"):
             print(f"[FAIL] {res['error']}", file=sys.stderr)
             sys.exit(1)
-        missing_imgs = res.get("missing_images", [])
         print(f"[FAIL] Missing {len(missing_imgs)} physical screenshot files in {rep_p.name}:", file=sys.stderr)
         for m in missing_imgs:
             print(f"  - Dòng {m['line']}: '{m['referenced_path']}' -> Không tìm thấy tệp trên ổ đĩa!", file=sys.stderr)
         sys.exit(1)
     else:
+        if args.compact:
+            print(f"[OK] verify-images: {res['total_images']} valid in {rep_p.name} (updated={res['report_modified']})")
+            sys.exit(0)
         print(f"[OK] 100% Verified {res['total_images']} screenshots in {rep_p.name} exist on disk.")
         if res["report_modified"]:
             print(f"[UPDATED] Injected dual-mode clickable fallback links into {rep_p.name}")
